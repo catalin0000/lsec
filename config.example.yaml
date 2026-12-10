@@ -1,0 +1,21 @@
+# Example lsec configuration
+# Copy to lsec.yaml, config.yaml, or ~/.config/lsec/config.yaml
+
+workspace: workspace
+parallel: 4
+probe_workers: 50
+enum_workers: 4
+probe_timeout: 3.0
+tool_timeout: 180
+transfer_timeout: 300
+remote_base: /tmp/lsec
+jump_host: null
+proxy: null
+domain: ""
+
+wordlists:
+  users: /usr/share/wordlists/users.txt
+  snmp: /usr/share/seclists/Discovery/SNMP/common-snmp-community-strings.txt
+
+# Optional per-tool overrides (e.g. extra_args, timeout)
+tools: {}
