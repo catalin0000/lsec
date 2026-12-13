@@ -1,0 +1,350 @@
+# lsec Tool Definitions
+#
+# Edit this file to add, modify, or disable enumeration tools without touching Python.
+# Pass a custom file with `--tools-file <path>` or set `tools_file:` in lsec.yaml.
+#
+# Fields per tool:
+#   enabled: true|false          (optional, default true; set false to disable)
+#   category: web_unauth|tls_ssh|windows_ad|infra_db
+#   binaries: [bin1, bin2]       (CLI binary names checked in PATH)
+#   native: true                 (built-in Python check; no external binary)
+#   match_web: true              (run on every detected HTTP/HTTPS port)
+#   match_tls: true              (run on every detected TLS port)
+#   services: [ssh, ftp, ...]    (Nmap service names to match)
+#   ports: [22, 445, ...]        (port numbers to match)
+#   protocol: tcp|udp            (optional protocol filter)
+#   per_host: true               (run once per host instead of once per port)
+#   cmd: "..."                   (command template)
+#   writes_file: true|false      (true if the tool writes directly to {outfile})
+#   ext: json|jsonl|txt|log      (output file extension under parse-scans/<tool>/)
+#   timeout: 180                 (optional per-tool timeout in seconds)
+#   requires_domain: true        (optional, requires AD/DNS domain)
+#   requires_wordlist: users|snmp (optional, requires configured wordlist)
+#
+# Available command placeholders:
+#   {bin} {host} {port} {url} {outdir} {outfile}
+#   {nikto_ssl} {ldap_scheme} {domain} {users_wordlist} {snmp_wordlist}
+
+tools:
+  # --- Unauthenticated Web Checks ---
+  web-files:
+    category: web_unauth
+    native: true
+    match_web: true
+    ext: json
+
+  httpx:
+    category: web_unauth
+    binaries: [httpx]
+    match_web: true
+    cmd: "{bin} -silent -status-code -title -tech-detect -server -json -u {url} -o {outfile}"
+    writes_file: true
+    ext: json
+
+  whatweb:
+    category: web_unauth
+    binaries: [whatweb]
+    match_web: true
+    cmd: "{bin} {url} --log-json={outfile}"
+    writes_file: true
+    ext: json
+
+  nuclei:
+    category: web_unauth
+    binaries: [nuclei]
+    match_web: true
+    cmd: "{bin} -u {url} -tags misconfig,exposure,panel,default-login,cve -severity low,medium,high,critical -jsonl -o {outfile}"
+    writes_file: true
+    ext: jsonl
+    timeout: 300
+
+  nikto:
+    category: web_unauth
+    binaries: [nikto]
+    match_web: true
+    cmd: "{bin} {nikto_ssl} -timeout 10 -host {host} -port {port} -Format json -output {outfile}"
+    writes_file: true
+    ext: json
+    timeout: 240
+
+  gowitness:
+    category: web_unauth
+    binaries: [gowitness]
+    match_web: true
+    cmd: "{bin} scan single -u {url} --screenshot-path {outdir}"
+    writes_file: true
+    ext: log
+
+  # --- TLS / Crypto ---
+  testssl:
+    category: tls_ssh
+    binaries: [testssl.sh, testssl]
+    match_tls: true
+    cmd: "{bin} --quiet --overwrite --jsonfile-pretty {outfile} {host}:{port}"
+    writes_file: true
+    ext: json
+    timeout: 240
+
+  sslscan:
+    category: tls_ssh
+    binaries: [sslscan]
+    match_tls: true
+    cmd: "{bin} --no-colour {host}:{port}"
+    writes_file: false
+    ext: txt
+
+  # --- SSH ---
+  ssh-audit:
+    category: tls_ssh
+    binaries: [ssh-audit]
+    services: [ssh]
+    ports: [22]
+    cmd: "{bin} -jj -p {port} {host}"
+    writes_file: false
+    ext: json
+
+  # --- Windows / AD / SMB ---
+  nxc-smb:
+    category: windows_ad
+    binaries: [nxc, netexec]
+    services: [microsoft-ds, netbios-ssn]
+    ports: [139, 445]
+    per_host: true
+    cmd: "{bin} smb {host} -u '' -p '' --shares"
+    writes_file: false
+    ext: txt
+
+  nxc-ldap:
+    category: windows_ad
+    binaries: [nxc, netexec]
+    services: [ldap, ldaps]
+    ports: [389, 636]
+    per_host: true
+    cmd: "{bin} ldap {host} -u '' -p ''"
+    writes_file: false
+    ext: txt
+
+  nxc-winrm:
+    category: windows_ad
+    binaries: [nxc, netexec]
+    services: [wsman, http-alt]
+    ports: [5985, 5986]
+    per_host: true
+    cmd: "{bin} winrm {host}"
+    writes_file: false
+    ext: txt
+
+  nxc-mssql:
+    category: windows_ad
+    binaries: [nxc, netexec]
+    services: [ms-sql-s]
+    ports: [1433]
+    per_host: true
+    cmd: "{bin} mssql {host}"
+    writes_file: false
+    ext: txt
+
+  nxc-rdp:
+    category: windows_ad
+    binaries: [nxc, netexec]
+    services: [ms-wbt-server]
+    ports: [3389]
+    per_host: true
+    cmd: "{bin} rdp {host}"
+    writes_file: false
+    ext: txt
+
+  enum4linux:
+    category: windows_ad
+    binaries: [enum4linux-ng, enum4linux]
+    services: [microsoft-ds, netbios-ssn]
+    ports: [139, 445]
+    per_host: true
+    cmd_ng: "{bin} -A {host} -oJ {outfile}"
+    cmd: "{bin} -a {host}"
+    writes_file: false
+    ext: txt
+
+  smbclient:
+    category: windows_ad
+    binaries: [smbclient]
+    services: [microsoft-ds, netbios-ssn]
+    ports: [139, 445]
+    per_host: true
+    cmd: "{bin} -L //{host} -N"
+    writes_file: false
+    ext: txt
+    timeout: 45
+
+  rpcclient:
+    category: windows_ad
+    binaries: [rpcclient]
+    services: [microsoft-ds, netbios-ssn, msrpc]
+    ports: [135, 139, 445]
+    per_host: true
+    cmd: "{bin} -U '' -N {host} -c 'querydominfo;enumdomusers;enumdomgroups'"
+    writes_file: false
+    ext: txt
+    timeout: 45
+
+  ldapsearch:
+    category: windows_ad
+    binaries: [ldapsearch]
+    services: [ldap, ldaps]
+    ports: [389, 636]
+    cmd: "{bin} -x -H {ldap_scheme}://{host}:{port} -b '' -s base namingContexts"
+    writes_file: false
+    ext: txt
+
+  kerbrute:
+    category: windows_ad
+    binaries: [kerbrute]
+    services: [kerberos-sec, kerberos]
+    ports: [88]
+    requires_domain: true
+    requires_wordlist: users
+    cmd: "{bin} userenum -d {domain} {users_wordlist} --dc {host}:{port} -o {outfile}"
+    writes_file: true
+    ext: txt
+
+  # --- Infra / Network / DB / Misc ---
+  ftp-anon:
+    category: infra_db
+    native: true
+    services: [ftp]
+    ports: [21]
+    ext: json
+
+  showmount:
+    category: infra_db
+    binaries: [showmount]
+    services: [nfs, rpcbind]
+    ports: [111, 2049]
+    per_host: true
+    cmd: "{bin} -e {host}"
+    writes_file: false
+    ext: txt
+
+  snmp-check:
+    category: infra_db
+    binaries: [snmp-check]
+    services: [snmp]
+    ports: [161]
+    protocol: udp
+    cmd: "{bin} {host} -c public -p {port}"
+    writes_file: false
+    ext: txt
+
+  snmpwalk:
+    category: infra_db
+    binaries: [snmpwalk]
+    services: [snmp]
+    ports: [161]
+    protocol: udp
+    cmd: "{bin} -v2c -c public {host}:{port}"
+    writes_file: false
+    ext: txt
+
+  onesixtyone:
+    category: infra_db
+    binaries: [onesixtyone]
+    services: [snmp]
+    ports: [161]
+    protocol: udp
+    requires_wordlist: snmp
+    cmd: "{bin} -c {snmp_wordlist} {host}"
+    writes_file: false
+    ext: txt
+
+  smtp-user-enum:
+    category: infra_db
+    binaries: [smtp-user-enum]
+    services: [smtp, smtps, submission]
+    ports: [25, 465, 587]
+    requires_wordlist: users
+    cmd: "{bin} -M VRFY -U {users_wordlist} -t {host} -p {port}"
+    writes_file: false
+    ext: txt
+
+  dns-check:
+    category: infra_db
+    binaries: [dig]
+    services: [domain]
+    ports: [53]
+    per_host: true
+    cmd: "{bin} @{host} -p {port} version.bind chaos txt"
+    cmd_domain: "{bin} @{host} -p {port} {domain} axfr"
+    writes_file: false
+    ext: txt
+
+  redis-info:
+    category: infra_db
+    binaries: [redis-cli]
+    services: [redis]
+    ports: [6379]
+    cmd: "{bin} -h {host} -p {port} INFO"
+    writes_file: false
+    ext: txt
+    timeout: 30
+
+  mongodb-unauth:
+    category: infra_db
+    binaries: [nmap]
+    services: [mongod, mongodb]
+    ports: [27017]
+    cmd: "{bin} -p {port} --script mongodb-info,mongodb-databases {host}"
+    writes_file: false
+    ext: txt
+    timeout: 60
+
+  elasticsearch-unauth:
+    category: infra_db
+    native: true
+    services: [elasticsearch, wap-wsp]
+    ports: [9200]
+    ext: json
+
+  docker-unauth:
+    category: infra_db
+    native: true
+    services: [docker]
+    ports: [2375, 2376]
+    ext: json
+
+  kubelet-unauth:
+    category: infra_db
+    native: true
+    services: [kubelet]
+    ports: [10250]
+    ext: json
+
+  mysql-check:
+    category: infra_db
+    binaries: [mysql]
+    services: [mysql, mariadb]
+    ports: [3306]
+    cmd: "{bin} -h {host} -P {port} -u root --skip-password -e 'SHOW DATABASES;'"
+    writes_file: false
+    ext: txt
+    timeout: 30
+
+  psql-check:
+    category: infra_db
+    binaries: [psql]
+    services: [postgresql]
+    ports: [5432]
+    cmd: "PGPASSWORD=postgres {bin} -h {host} -p {port} -U postgres -c 'SELECT datname FROM pg_database;'"
+    writes_file: false
+    ext: txt
+    timeout: 30
+
+  ike-scan:
+    category: infra_db
+    binaries: [ike-scan]
+    services: [isakmp]
+    ports: [500]
+    protocol: udp
+    cmd: "{bin} {host}"
+    writes_file: false
+    ext: txt
+    timeout: 45

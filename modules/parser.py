@@ -296,7 +296,7 @@ def _load_comparison_open_ports(comparison_dir):
     return extra_services
 
 
-def _write_parser_outputs(paths, parsed_data, config, output=None):
+def _write_parser_outputs(paths, parsed_data, config, output=None, tools_file=None):
     """Write parsed.json, tls-ports.json, planned-commands.json, and planned-commands.txt."""
     os.makedirs(paths["parser_output_dir"], exist_ok=True)
     output_path = output or paths["parsed_json"]
@@ -336,6 +336,7 @@ def _write_parser_outputs(paths, parsed_data, config, output=None):
         cfg,
         paths["parse_scans_dir"],
         include_unavailable=True,
+        tools_file=tools_file or cfg.get("tools_file"),
     )
     planned_payload = {
         "parsed_at": parsed_data["parsed_at"],
@@ -394,6 +395,7 @@ def parse_nmap(
     workers=50,
     config=None,
     run_tools=False,
+    tools_file=None,
 ):
     """Parse full Nmap XMLs (+ comparison fallback), run TLS/HTTP probes, and write parser-output/."""
     paths = get_workspace_paths(workspace_dir)
@@ -507,7 +509,7 @@ def parse_nmap(
         "tls_targets": sorted(set(tls_targets)),
     }
 
-    _write_parser_outputs(paths, parsed_data, config=config, output=output)
+    _write_parser_outputs(paths, parsed_data, config=config, output=output, tools_file=tools_file)
 
     state = load_state(workspace_dir)
     state["parsed_at"] = parsed_data["parsed_at"]
@@ -521,6 +523,7 @@ def parse_nmap(
             config=config or DEFAULT_CONFIG,
             jump_host=jump_host,
             proxy=proxy,
+            tools_file=tools_file,
         )
 
     return parsed_data

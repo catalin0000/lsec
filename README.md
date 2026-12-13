@@ -75,7 +75,9 @@ Ingests full Nmap XMLs from `scan-outputs/nmap-full-openportsonly/` (merging any
 ```
 
 ### 5. Automated port-specific tool execution (`enum`)
-Runs matching tools (TLS checks like `testssl`/`sslscan` on TLS ports, `ssh-audit` on SSH ports, unauth web checks, Windows/AD/SMB, infra/network/DB) concurrently with automatic resume via `state.json`. All tool outputs are written in **JSON** (native JSON where supported, structured JSON envelope otherwise) under `<workspace>/parse-scans/<tool-name>/`:
+Tool definitions and command templates live in [tools.yaml](tools.yaml) so you can add, edit, or disable (`enabled: false`) tools for any service/port without touching Python (or pass `--tools-file <path>`).
+
+Runs matching tools (TLS checks like `testssl`/`sslscan` on TLS ports, `ssh-audit` on SSH ports, unauth web checks, Windows/AD/SMB, infra/network/DB) concurrently with automatic resume via `state.json`. Tool outputs are saved under `<workspace>/parse-scans/<tool-name>/` — in **JSON** where natively supported (`testssl`, `ssh-audit`, `httpx`, `whatweb`, `nikto`, `nuclei`, `enum4linux-ng`) and in each tool's native format (`.txt`) otherwise:
 
 ```bash
 # Run all matching available plugins

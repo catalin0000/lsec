@@ -5,7 +5,7 @@ import subprocess
 from unittest.mock import MagicMock
 
 from modules.config import DEFAULT_CONFIG
-from modules.enum import build_enum_tasks, export_commands, extract_domain, run_enum
+from modules.enum import build_enum_tasks, export_commands, extract_domain, load_tools, run_enum
 from modules.parser import parse_nmap
 
 
@@ -94,7 +94,7 @@ def test_run_enum_executes_and_resumes(sample_workspace, monkeypatch):
     assert mock_run.call_count == 2
 
 
-def test_run_enum_wraps_non_json_tool_output_as_json(sample_workspace, monkeypatch):
+def test_run_enum_writes_native_format_without_json_wrapper(sample_workspace, monkeypatch):
     parse_nmap(workspace_dir=str(sample_workspace), probe=False)
     monkeypatch.setattr("modules.enum.resolve_tool", lambda bins: "/usr/bin/sslscan" if "sslscan" in bins else None)
     mock_run = MagicMock(return_value=subprocess.CompletedProcess(["bash"], 0, "TLSv1.3 enabled\n", ""))
@@ -102,9 +102,39 @@ def test_run_enum_wraps_non_json_tool_output_as_json(sample_workspace, monkeypat
 
     res = run_enum(workspace_dir=str(sample_workspace), config=DEFAULT_CONFIG, only=["sslscan"])
     assert res["completed"] == 1
-    out = sample_workspace / "parse-scans" / "sslscan" / "10.0.0.10_8443.json"
+    out = sample_workspace / "parse-scans" / "sslscan" / "10.0.0.10_8443.txt"
     assert out.is_file()
-    data = json.loads(out.read_text(encoding="utf-8"))
-    assert data["plugin"] == "sslscan"
-    assert data["returncode"] == 0
-    assert "TLSv1.3 enabled" in data["stdout"]
+    assert out.read_text(encoding="utf-8") == "TLSv1.3 enabled\n"
+
+
+def test_load_tools_custom_yaml_and_disabled_entry(sample_workspace, tmp_path, monkeypatch):
+    custom_yaml = tmp_path / "custom-tools.yaml"
+    custom_yaml.write_text(
+        """tools:
+  my-ssh-check:
+    category: tls_ssh
+    binaries: [my-ssh-tool]
+    services: [ssh]
+    ports: [22]
+    cmd: "{bin} --target {host}:{port}"
+    writes_file: false
+    ext: txt
+  disabled-tool:
+    enabled: false
+    binaries: [nope]
+    services: [ssh]
+    cmd: "{bin} {host}"
+""",
+        encoding="utf-8",
+    )
+    loaded = load_tools(str(custom_yaml))
+    assert "my-ssh-check" in loaded
+    assert "disabled-tool" not in loaded
+
+    data = parse_nmap(workspace_dir=str(sample_workspace), probe=False, tools_file=str(custom_yaml))
+    monkeypatch.setattr("modules.enum.resolve_tool", lambda bins: f"/usr/bin/{bins[0]}")
+    tasks, _ = build_enum_tasks(data, DEFAULT_CONFIG, str(tmp_path / "parse-scans"), tools_file=str(custom_yaml))
+    assert len(tasks) == 1
+    assert tasks[0]["plugin"] == "my-ssh-check"
+    assert tasks[0]["cmd"] == "my-ssh-tool --target 10.0.0.10:22"
+    assert tasks[0]["outfile"].endswith("10.0.0.10_22.txt")

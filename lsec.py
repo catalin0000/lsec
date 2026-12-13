@@ -68,6 +68,7 @@ def cmd_parse(args, cfg):
         workers=args.workers or cfg["probe_workers"],
         config=cfg,
         run_tools=args.run_tools,
+        tools_file=args.tools_file or cfg.get("tools_file"),
     )
 
 
@@ -84,6 +85,7 @@ def cmd_enum(args, cfg):
         force=args.force,
         dry_run=args.dry_run,
         export_cmds=args.export_cmds,
+        tools_file=args.tools_file or cfg.get("tools_file"),
     )
 
 
@@ -108,6 +110,7 @@ def cmd_auto(args, cfg):
         skip=_split_csv(args.skip),
         domain=args.domain or cfg.get("domain") or None,
         dry_run=args.dry_run,
+        tools_file=args.tools_file or cfg.get("tools_file"),
     )
 
 
@@ -161,6 +164,7 @@ def build_parser():
     parse_p.add_argument("--proxy", help="SOCKS5 proxy URL (e.g. socks5://127.0.0.1:1080)")
     parse_p.add_argument("--workers", type=int, help="Concurrent probe workers")
     parse_p.add_argument("--run-tools", action="store_true", help="Immediately run planned port-specific tools into parse-scans/")
+    parse_p.add_argument("--tools-file", help="Path to YAML tools definition file (default: tools.yaml)")
     parse_p.set_defaults(func=cmd_parse)
 
     # enum
@@ -175,6 +179,7 @@ def build_parser():
     enum_p.add_argument("--force", action="store_true", help="Re-run already-completed tasks")
     enum_p.add_argument("--dry-run", action="store_true", help="Show planned tasks without running")
     enum_p.add_argument("--export-cmds", action="store_true", help="Export .cmds files and main.sh")
+    enum_p.add_argument("--tools-file", help="Path to YAML tools definition file (default: tools.yaml)")
     enum_p.set_defaults(func=cmd_enum)
 
     # auto
@@ -196,6 +201,7 @@ def build_parser():
     auto_p.add_argument("--skip", help="Comma-separated enum plugins to skip")
     auto_p.add_argument("--domain", help="Target AD/DNS domain")
     auto_p.add_argument("--dry-run", action="store_true", help="Dry run scan stage only")
+    auto_p.add_argument("--tools-file", help="Path to YAML tools definition file (default: tools.yaml)")
     auto_p.set_defaults(func=cmd_auto)
 
     return parser

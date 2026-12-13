@@ -10,6 +10,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor, as_completed
 from datetime import datetime, timezone
 
+import yaml
 from rich.progress import Progress, SpinnerColumn, TextColumn, BarColumn, TaskProgressColumn
 
 from modules.config import (
@@ -23,333 +24,36 @@ from modules.doctor import resolve_tool
 from modules.probes import _send_http_request, probe_web_files
 from modules.ssh import ssh_exec
 
-# Data-driven plugin registry covering unauth web checks, TLS/SSH, Windows/AD, and infra/DB.
-PLUGINS = {
-    # --- Unauthenticated Web Checks ---
-    "web-files": {
-        "category": "web_unauth",
-        "native": True,
-        "match_web": True,
-        "ext": "json",
-    },
-    "httpx": {
-        "category": "web_unauth",
-        "binaries": ["httpx"],
-        "match_web": True,
-        "cmd": "{bin} -silent -status-code -title -tech-detect -server -json -u {url} -o {outfile}",
-        "writes_file": True,
-        "ext": "json",
-    },
-    "whatweb": {
-        "category": "web_unauth",
-        "binaries": ["whatweb"],
-        "match_web": True,
-        "cmd": "{bin} {url} --log-json={outfile}",
-        "writes_file": True,
-        "ext": "json",
-    },
-    "nuclei": {
-        "category": "web_unauth",
-        "binaries": ["nuclei"],
-        "match_web": True,
-        "cmd": "{bin} -u {url} -tags misconfig,exposure,panel,default-login,cve -severity low,medium,high,critical -jsonl -o {outfile}",
-        "writes_file": True,
-        "ext": "jsonl",
-        "timeout": 300,
-    },
-    "nikto": {
-        "category": "web_unauth",
-        "binaries": ["nikto"],
-        "match_web": True,
-        "cmd": "{bin} {nikto_ssl} -timeout 10 -host {host} -port {port} -Format json -output {outfile}",
-        "writes_file": True,
-        "ext": "json",
-        "timeout": 240,
-    },
-    "gowitness": {
-        "category": "web_unauth",
-        "binaries": ["gowitness"],
-        "match_web": True,
-        "cmd": "{bin} scan single -u {url} --screenshot-path {outdir}",
-        "writes_file": True,
-        "ext": "log",
-    },
-    # --- TLS / Crypto ---
-    "testssl": {
-        "category": "tls_ssh",
-        "binaries": ["testssl.sh", "testssl"],
-        "match_tls": True,
-        "cmd": "{bin} --quiet --overwrite --jsonfile-pretty {outfile} {host}:{port}",
-        "writes_file": True,
-        "ext": "json",
-        "timeout": 240,
-    },
-    "sslscan": {
-        "category": "tls_ssh",
-        "binaries": ["sslscan"],
-        "match_tls": True,
-        "cmd": "{bin} --no-colour {host}:{port}",
-        "writes_file": False,
-        "ext": "json",
-    },
-    # --- SSH ---
-    "ssh-audit": {
-        "category": "tls_ssh",
-        "binaries": ["ssh-audit"],
-        "services": ["ssh"],
-        "ports": [22],
-        "cmd": "{bin} -jj -p {port} {host}",
-        "writes_file": False,
-        "native_json_stdout": True,
-        "ext": "json",
-    },
-    # --- Windows / AD / SMB ---
-    "nxc-smb": {
-        "category": "windows_ad",
-        "binaries": ["nxc", "netexec"],
-        "services": ["microsoft-ds", "netbios-ssn"],
-        "ports": [139, 445],
-        "per_host": True,
-        "cmd": "{bin} smb {host} -u '' -p '' --shares",
-        "writes_file": False,
-        "ext": "json",
-    },
-    "nxc-ldap": {
-        "category": "windows_ad",
-        "binaries": ["nxc", "netexec"],
-        "services": ["ldap", "ldaps"],
-        "ports": [389, 636],
-        "per_host": True,
-        "cmd": "{bin} ldap {host} -u '' -p ''",
-        "writes_file": False,
-        "ext": "json",
-    },
-    "nxc-winrm": {
-        "category": "windows_ad",
-        "binaries": ["nxc", "netexec"],
-        "services": ["wsman", "http-alt"],
-        "ports": [5985, 5986],
-        "per_host": True,
-        "cmd": "{bin} winrm {host}",
-        "writes_file": False,
-        "ext": "json",
-    },
-    "nxc-mssql": {
-        "category": "windows_ad",
-        "binaries": ["nxc", "netexec"],
-        "services": ["ms-sql-s"],
-        "ports": [1433],
-        "per_host": True,
-        "cmd": "{bin} mssql {host}",
-        "writes_file": False,
-        "ext": "json",
-    },
-    "nxc-rdp": {
-        "category": "windows_ad",
-        "binaries": ["nxc", "netexec"],
-        "services": ["ms-wbt-server"],
-        "ports": [3389],
-        "per_host": True,
-        "cmd": "{bin} rdp {host}",
-        "writes_file": False,
-        "ext": "json",
-    },
-    "enum4linux": {
-        "category": "windows_ad",
-        "binaries": ["enum4linux-ng", "enum4linux"],
-        "services": ["microsoft-ds", "netbios-ssn"],
-        "ports": [139, 445],
-        "per_host": True,
-        "cmd_ng": "{bin} -A {host} -oJ {outfile}",
-        "cmd": "{bin} -a {host}",
-        "writes_file": False,
-        "ext": "json",
-    },
-    "smbclient": {
-        "category": "windows_ad",
-        "binaries": ["smbclient"],
-        "services": ["microsoft-ds", "netbios-ssn"],
-        "ports": [139, 445],
-        "per_host": True,
-        "cmd": "{bin} -L //{host} -N",
-        "writes_file": False,
-        "ext": "json",
-        "timeout": 45,
-    },
-    "rpcclient": {
-        "category": "windows_ad",
-        "binaries": ["rpcclient"],
-        "services": ["microsoft-ds", "netbios-ssn", "msrpc"],
-        "ports": [135, 139, 445],
-        "per_host": True,
-        "cmd": "{bin} -U '' -N {host} -c 'querydominfo;enumdomusers;enumdomgroups'",
-        "writes_file": False,
-        "ext": "json",
-        "timeout": 45,
-    },
-    "ldapsearch": {
-        "category": "windows_ad",
-        "binaries": ["ldapsearch"],
-        "services": ["ldap", "ldaps"],
-        "ports": [389, 636],
-        "cmd": "{bin} -x -H {ldap_scheme}://{host}:{port} -b '' -s base namingContexts",
-        "writes_file": False,
-        "ext": "json",
-    },
-    "kerbrute": {
-        "category": "windows_ad",
-        "binaries": ["kerbrute"],
-        "services": ["kerberos-sec", "kerberos"],
-        "ports": [88],
-        "requires_domain": True,
-        "requires_wordlist": "users",
-        "cmd": "{bin} userenum -d {domain} {users_wordlist} --dc {host}:{port} -o {outfile}",
-        "writes_file": True,
-        "ext": "json",
-    },
-    # --- Infra / Network / DB / Misc ---
-    "ftp-anon": {
-        "category": "infra_db",
-        "native": True,
-        "services": ["ftp"],
-        "ports": [21],
-        "ext": "json",
-    },
-    "showmount": {
-        "category": "infra_db",
-        "binaries": ["showmount"],
-        "services": ["nfs", "rpcbind"],
-        "ports": [111, 2049],
-        "per_host": True,
-        "cmd": "{bin} -e {host}",
-        "writes_file": False,
-        "ext": "json",
-    },
-    "snmp-check": {
-        "category": "infra_db",
-        "binaries": ["snmp-check"],
-        "services": ["snmp"],
-        "ports": [161],
-        "protocol": "udp",
-        "cmd": "{bin} {host} -c public -p {port}",
-        "writes_file": False,
-        "ext": "json",
-    },
-    "snmpwalk": {
-        "category": "infra_db",
-        "binaries": ["snmpwalk"],
-        "services": ["snmp"],
-        "ports": [161],
-        "protocol": "udp",
-        "cmd": "{bin} -v2c -c public {host}:{port}",
-        "writes_file": False,
-        "ext": "json",
-    },
-    "onesixtyone": {
-        "category": "infra_db",
-        "binaries": ["onesixtyone"],
-        "services": ["snmp"],
-        "ports": [161],
-        "protocol": "udp",
-        "requires_wordlist": "snmp",
-        "cmd": "{bin} -c {snmp_wordlist} {host}",
-        "writes_file": False,
-        "ext": "json",
-    },
-    "smtp-user-enum": {
-        "category": "infra_db",
-        "binaries": ["smtp-user-enum"],
-        "services": ["smtp", "smtps", "submission"],
-        "ports": [25, 465, 587],
-        "requires_wordlist": "users",
-        "cmd": "{bin} -M VRFY -U {users_wordlist} -t {host} -p {port}",
-        "writes_file": False,
-        "ext": "json",
-    },
-    "dns-check": {
-        "category": "infra_db",
-        "binaries": ["dig"],
-        "services": ["domain"],
-        "ports": [53],
-        "per_host": True,
-        "cmd": "{bin} @{host} -p {port} version.bind chaos txt",
-        "cmd_domain": "{bin} @{host} -p {port} {domain} axfr",
-        "writes_file": False,
-        "ext": "json",
-    },
-    "redis-info": {
-        "category": "infra_db",
-        "binaries": ["redis-cli"],
-        "services": ["redis"],
-        "ports": [6379],
-        "cmd": "{bin} -h {host} -p {port} INFO",
-        "writes_file": False,
-        "ext": "json",
-        "timeout": 30,
-    },
-    "mongodb-unauth": {
-        "category": "infra_db",
-        "binaries": ["nmap"],
-        "services": ["mongod", "mongodb"],
-        "ports": [27017],
-        "cmd": "{bin} -p {port} --script mongodb-info,mongodb-databases {host}",
-        "writes_file": False,
-        "ext": "json",
-        "timeout": 60,
-    },
-    "elasticsearch-unauth": {
-        "category": "infra_db",
-        "native": True,
-        "services": ["elasticsearch", "wap-wsp"],
-        "ports": [9200],
-        "ext": "json",
-    },
-    "docker-unauth": {
-        "category": "infra_db",
-        "native": True,
-        "services": ["docker"],
-        "ports": [2375, 2376],
-        "ext": "json",
-    },
-    "kubelet-unauth": {
-        "category": "infra_db",
-        "native": True,
-        "services": ["kubelet"],
-        "ports": [10250],
-        "ext": "json",
-    },
-    "mysql-check": {
-        "category": "infra_db",
-        "binaries": ["mysql"],
-        "services": ["mysql", "mariadb"],
-        "ports": [3306],
-        "cmd": "{bin} -h {host} -P {port} -u root --skip-password -e 'SHOW DATABASES;'",
-        "writes_file": False,
-        "ext": "json",
-        "timeout": 30,
-    },
-    "psql-check": {
-        "category": "infra_db",
-        "binaries": ["psql"],
-        "services": ["postgresql"],
-        "ports": [5432],
-        "cmd": "PGPASSWORD=postgres {bin} -h {host} -p {port} -U postgres -c 'SELECT datname FROM pg_database;'",
-        "writes_file": False,
-        "ext": "json",
-        "timeout": 30,
-    },
-    "ike-scan": {
-        "category": "infra_db",
-        "binaries": ["ike-scan"],
-        "services": ["isakmp"],
-        "ports": [500],
-        "protocol": "udp",
-        "cmd": "{bin} {host}",
-        "writes_file": False,
-        "ext": "json",
-        "timeout": 45,
-    },
-}
+DEFAULT_TOOLS_FILE = os.path.join(
+    os.path.dirname(os.path.dirname(os.path.abspath(__file__))),
+    "tools.yaml",
+)
+
+
+def load_tools(tools_file=None):
+    """Load tool definitions from a human-editable YAML file (default: tools.yaml)."""
+    path = tools_file or DEFAULT_TOOLS_FILE
+    if not os.path.isfile(path):
+        raise FileNotFoundError(f"Tools definition file not found: {path}")
+
+    with open(path, "r", encoding="utf-8") as f:
+        data = yaml.safe_load(f) or {}
+
+    if not isinstance(data, dict):
+        raise ValueError(f"Tools file must contain a YAML mapping: {path}")
+
+    raw_tools = data.get("tools", data)
+    if not isinstance(raw_tools, dict):
+        raise ValueError(f"'tools' entry must be a YAML mapping: {path}")
+
+    return {
+        name: cfg
+        for name, cfg in raw_tools.items()
+        if isinstance(cfg, dict) and cfg.get("enabled", True) is not False
+    }
+
+
+PLUGINS = load_tools()
 
 
 def extract_domain(parsed_data, host=None):
@@ -407,6 +111,7 @@ def build_enum_tasks(
     skip=None,
     domain=None,
     include_unavailable=False,
+    tools_file=None,
 ):
     """Build list of runnable enumeration tasks from parsed.json. Returns (tasks, skipped_reasons)."""
     only_set = set(only) if only else None
@@ -416,11 +121,12 @@ def build_enum_tasks(
     default_timeout = int(config.get("tool_timeout", 180))
     tool_overrides = config.get("tools", {})
     resolved_domain = domain or config.get("domain") or extract_domain(parsed_data)
+    plugins = load_tools(tools_file or config.get("tools_file"))
 
     tasks = []
     skipped_reasons = []
 
-    for plugin_name, cfg in PLUGINS.items():
+    for plugin_name, cfg in plugins.items():
         if only_set is not None and plugin_name not in only_set:
             continue
         if plugin_name in skip_set:
@@ -450,7 +156,7 @@ def build_enum_tasks(
 
         seen = set()
         outdir = os.path.join(enum_dir, plugin_name)
-        ext = cfg.get("ext", "json")
+        ext = cfg.get("ext", "txt")
         override = tool_overrides.get(plugin_name, {})
         timeout = int(override.get("timeout", cfg.get("timeout", default_timeout)))
         extra_args = override.get("extra_args", "").strip()
@@ -621,34 +327,14 @@ def _run_native_task(task, proxy=None):
 
 
 def _write_cli_output(task, stdout, stderr, returncode):
-    """Write CLI tool output as native JSON when produced, else a structured JSON envelope."""
-    if task.get("native_json_stdout") and stdout:
-        try:
-            parsed = json.loads(stdout)
-            with open(task["outfile"], "w", encoding="utf-8") as f:
-                json.dump(parsed, f, indent=2)
-            return
-        except json.JSONDecodeError:
-            pass
-
-    if task["outfile"].endswith(".json"):
-        payload = {
-            "plugin": task["plugin"],
-            "host": task["host"],
-            "port": task["port"],
-            "cmd": task["cmd"],
-            "returncode": returncode,
-            "stdout": stdout or "",
-            "stderr": stderr or "",
-        }
-        with open(task["outfile"], "w", encoding="utf-8") as f:
-            json.dump(payload, f, indent=2)
-    else:
-        with open(task["outfile"], "w", encoding="utf-8") as f:
-            if stdout:
-                f.write(stdout)
-            if stderr:
-                f.write("\n" + stderr)
+    """Write CLI tool output directly in the tool's own native format."""
+    with open(task["outfile"], "w", encoding="utf-8") as f:
+        if stdout:
+            f.write(stdout)
+        if stderr:
+            if stdout and not stdout.endswith("\n"):
+                f.write("\n")
+            f.write(stderr)
 
 
 def _run_cli_task(task, jump_host=None, proxy=None):
@@ -696,6 +382,7 @@ def run_enum(
     force=False,
     dry_run=False,
     export_cmds=False,
+    tools_file=None,
 ):
     """Run automated enumeration plugins against parsed.json with resume support."""
     cfg = config or {}
@@ -715,7 +402,13 @@ def run_enum(
         parsed_data = json.load(f)
 
     tasks, skipped_reasons = build_enum_tasks(
-        parsed_data, cfg, paths["enum_dir"], only=only, skip=skip, domain=domain
+        parsed_data,
+        cfg,
+        paths["enum_dir"],
+        only=only,
+        skip=skip,
+        domain=domain,
+        tools_file=tools_file,
     )
 
     if skipped_reasons:

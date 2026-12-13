@@ -12,6 +12,8 @@ remote_base: /tmp/lsec
 jump_host: null
 proxy: null
 domain: ""
+# Optional custom tools YAML file (defaults to tools.yaml in repo root)
+tools_file: null
 
 wordlists:
   users: /usr/share/wordlists/users.txt

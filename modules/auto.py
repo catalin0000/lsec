@@ -29,6 +29,7 @@ def run_auto(
     domain=None,
     dry_run=False,
     poll_interval=15,
+    tools_file=None,
 ):
     """Chain scan -> (wait & retrieve if remote) -> parse -> enum with safe Ctrl+C resume."""
     cfg = config or {}
@@ -81,6 +82,8 @@ def run_auto(
             proxy=proxy,
             timeout=cfg.get("probe_timeout", 3.0),
             workers=probe_workers,
+            config=cfg,
+            tools_file=tools_file,
         )
 
         console.rule("[bold cyan]Stage 3/3: Automated Enumeration[/bold cyan]")
@@ -93,6 +96,7 @@ def run_auto(
             jump_host=jump_host,
             proxy=proxy,
             workers=enum_workers,
+            tools_file=tools_file,
         )
 
         console.rule("[bold green]Pipeline Complete[/bold green]")

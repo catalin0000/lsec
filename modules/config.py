@@ -20,6 +20,7 @@ DEFAULT_CONFIG = {
     "jump_host": None,
     "proxy": None,
     "domain": "",
+    "tools_file": None,
     "wordlists": {
         "users": "/usr/share/wordlists/users.txt",
         "snmp": "/usr/share/seclists/Discovery/SNMP/common-snmp-community-strings.txt",
