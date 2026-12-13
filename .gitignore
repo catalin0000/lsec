@@ -8,3 +8,5 @@ parsed.json
 *.cmds
 main.sh
 run-output/
+AGENTS.md
+PLAN.md
