@@ -44,9 +44,9 @@ PLUGINS = {
         "category": "web_unauth",
         "binaries": ["whatweb"],
         "match_web": True,
-        "cmd": "{bin} {url} --log-verbose={outfile}",
+        "cmd": "{bin} {url} --log-json={outfile}",
         "writes_file": True,
-        "ext": "txt",
+        "ext": "json",
     },
     "nuclei": {
         "category": "web_unauth",
@@ -61,9 +61,9 @@ PLUGINS = {
         "category": "web_unauth",
         "binaries": ["nikto"],
         "match_web": True,
-        "cmd": "{bin} {nikto_ssl} -timeout 10 -host {host} -port {port} -output {outfile}",
+        "cmd": "{bin} {nikto_ssl} -timeout 10 -host {host} -port {port} -Format json -output {outfile}",
         "writes_file": True,
-        "ext": "txt",
+        "ext": "json",
         "timeout": 240,
     },
     "gowitness": {
@@ -90,7 +90,7 @@ PLUGINS = {
         "match_tls": True,
         "cmd": "{bin} --no-colour {host}:{port}",
         "writes_file": False,
-        "ext": "txt",
+        "ext": "json",
     },
     # --- SSH ---
     "ssh-audit": {
@@ -100,6 +100,7 @@ PLUGINS = {
         "ports": [22],
         "cmd": "{bin} -jj -p {port} {host}",
         "writes_file": False,
+        "native_json_stdout": True,
         "ext": "json",
     },
     # --- Windows / AD / SMB ---
@@ -111,7 +112,7 @@ PLUGINS = {
         "per_host": True,
         "cmd": "{bin} smb {host} -u '' -p '' --shares",
         "writes_file": False,
-        "ext": "txt",
+        "ext": "json",
     },
     "nxc-ldap": {
         "category": "windows_ad",
@@ -121,7 +122,7 @@ PLUGINS = {
         "per_host": True,
         "cmd": "{bin} ldap {host} -u '' -p ''",
         "writes_file": False,
-        "ext": "txt",
+        "ext": "json",
     },
     "nxc-winrm": {
         "category": "windows_ad",
@@ -131,7 +132,7 @@ PLUGINS = {
         "per_host": True,
         "cmd": "{bin} winrm {host}",
         "writes_file": False,
-        "ext": "txt",
+        "ext": "json",
     },
     "nxc-mssql": {
         "category": "windows_ad",
@@ -141,7 +142,7 @@ PLUGINS = {
         "per_host": True,
         "cmd": "{bin} mssql {host}",
         "writes_file": False,
-        "ext": "txt",
+        "ext": "json",
     },
     "nxc-rdp": {
         "category": "windows_ad",
@@ -151,7 +152,7 @@ PLUGINS = {
         "per_host": True,
         "cmd": "{bin} rdp {host}",
         "writes_file": False,
-        "ext": "txt",
+        "ext": "json",
     },
     "enum4linux": {
         "category": "windows_ad",
@@ -162,7 +163,7 @@ PLUGINS = {
         "cmd_ng": "{bin} -A {host} -oJ {outfile}",
         "cmd": "{bin} -a {host}",
         "writes_file": False,
-        "ext": "txt",
+        "ext": "json",
     },
     "smbclient": {
         "category": "windows_ad",
@@ -172,7 +173,7 @@ PLUGINS = {
         "per_host": True,
         "cmd": "{bin} -L //{host} -N",
         "writes_file": False,
-        "ext": "txt",
+        "ext": "json",
         "timeout": 45,
     },
     "rpcclient": {
@@ -183,7 +184,7 @@ PLUGINS = {
         "per_host": True,
         "cmd": "{bin} -U '' -N {host} -c 'querydominfo;enumdomusers;enumdomgroups'",
         "writes_file": False,
-        "ext": "txt",
+        "ext": "json",
         "timeout": 45,
     },
     "ldapsearch": {
@@ -193,7 +194,7 @@ PLUGINS = {
         "ports": [389, 636],
         "cmd": "{bin} -x -H {ldap_scheme}://{host}:{port} -b '' -s base namingContexts",
         "writes_file": False,
-        "ext": "txt",
+        "ext": "json",
     },
     "kerbrute": {
         "category": "windows_ad",
@@ -204,7 +205,7 @@ PLUGINS = {
         "requires_wordlist": "users",
         "cmd": "{bin} userenum -d {domain} {users_wordlist} --dc {host}:{port} -o {outfile}",
         "writes_file": True,
-        "ext": "txt",
+        "ext": "json",
     },
     # --- Infra / Network / DB / Misc ---
     "ftp-anon": {
@@ -222,7 +223,7 @@ PLUGINS = {
         "per_host": True,
         "cmd": "{bin} -e {host}",
         "writes_file": False,
-        "ext": "txt",
+        "ext": "json",
     },
     "snmp-check": {
         "category": "infra_db",
@@ -232,7 +233,7 @@ PLUGINS = {
         "protocol": "udp",
         "cmd": "{bin} {host} -c public -p {port}",
         "writes_file": False,
-        "ext": "txt",
+        "ext": "json",
     },
     "snmpwalk": {
         "category": "infra_db",
@@ -242,7 +243,7 @@ PLUGINS = {
         "protocol": "udp",
         "cmd": "{bin} -v2c -c public {host}:{port}",
         "writes_file": False,
-        "ext": "txt",
+        "ext": "json",
     },
     "onesixtyone": {
         "category": "infra_db",
@@ -253,7 +254,7 @@ PLUGINS = {
         "requires_wordlist": "snmp",
         "cmd": "{bin} -c {snmp_wordlist} {host}",
         "writes_file": False,
-        "ext": "txt",
+        "ext": "json",
     },
     "smtp-user-enum": {
         "category": "infra_db",
@@ -263,7 +264,7 @@ PLUGINS = {
         "requires_wordlist": "users",
         "cmd": "{bin} -M VRFY -U {users_wordlist} -t {host} -p {port}",
         "writes_file": False,
-        "ext": "txt",
+        "ext": "json",
     },
     "dns-check": {
         "category": "infra_db",
@@ -274,7 +275,7 @@ PLUGINS = {
         "cmd": "{bin} @{host} -p {port} version.bind chaos txt",
         "cmd_domain": "{bin} @{host} -p {port} {domain} axfr",
         "writes_file": False,
-        "ext": "txt",
+        "ext": "json",
     },
     "redis-info": {
         "category": "infra_db",
@@ -283,7 +284,7 @@ PLUGINS = {
         "ports": [6379],
         "cmd": "{bin} -h {host} -p {port} INFO",
         "writes_file": False,
-        "ext": "txt",
+        "ext": "json",
         "timeout": 30,
     },
     "mongodb-unauth": {
@@ -293,7 +294,7 @@ PLUGINS = {
         "ports": [27017],
         "cmd": "{bin} -p {port} --script mongodb-info,mongodb-databases {host}",
         "writes_file": False,
-        "ext": "txt",
+        "ext": "json",
         "timeout": 60,
     },
     "elasticsearch-unauth": {
@@ -324,7 +325,7 @@ PLUGINS = {
         "ports": [3306],
         "cmd": "{bin} -h {host} -P {port} -u root --skip-password -e 'SHOW DATABASES;'",
         "writes_file": False,
-        "ext": "txt",
+        "ext": "json",
         "timeout": 30,
     },
     "psql-check": {
@@ -334,7 +335,7 @@ PLUGINS = {
         "ports": [5432],
         "cmd": "PGPASSWORD=postgres {bin} -h {host} -p {port} -U postgres -c 'SELECT datname FROM pg_database;'",
         "writes_file": False,
-        "ext": "txt",
+        "ext": "json",
         "timeout": 30,
     },
     "ike-scan": {
@@ -345,7 +346,7 @@ PLUGINS = {
         "protocol": "udp",
         "cmd": "{bin} {host}",
         "writes_file": False,
-        "ext": "txt",
+        "ext": "json",
         "timeout": 45,
     },
 }
@@ -398,7 +399,15 @@ def _service_matches_plugin(svc, plugin_cfg):
     return svc.get("service") in services or svc.get("port") in ports
 
 
-def build_enum_tasks(parsed_data, config, enum_dir, only=None, skip=None, domain=None):
+def build_enum_tasks(
+    parsed_data,
+    config,
+    enum_dir,
+    only=None,
+    skip=None,
+    domain=None,
+    include_unavailable=False,
+):
     """Build list of runnable enumeration tasks from parsed.json. Returns (tasks, skipped_reasons)."""
     only_set = set(only) if only else None
     skip_set = set(skip) if skip else set()
@@ -419,25 +428,29 @@ def build_enum_tasks(parsed_data, config, enum_dir, only=None, skip=None, domain
 
         is_native = bool(cfg.get("native"))
         bin_path = None
+        installed = True
         if not is_native:
             bin_path = resolve_tool(cfg.get("binaries", []))
-            if not bin_path:
+            installed = bin_path is not None
+            if not bin_path and not include_unavailable:
                 skipped_reasons.append(f"{plugin_name}: binary not installed")
                 continue
 
         req_wl = cfg.get("requires_wordlist")
         wl_path = wordlists.get(req_wl, "") if req_wl else ""
         if req_wl and (not wl_path or not os.path.isfile(wl_path)):
-            skipped_reasons.append(f"{plugin_name}: wordlist '{req_wl}' not found ({wl_path or 'unset'})")
-            continue
+            if not include_unavailable:
+                skipped_reasons.append(f"{plugin_name}: wordlist '{req_wl}' not found ({wl_path or 'unset'})")
+                continue
 
         if cfg.get("requires_domain") and not resolved_domain:
-            skipped_reasons.append(f"{plugin_name}: no domain configured or discovered")
-            continue
+            if not include_unavailable:
+                skipped_reasons.append(f"{plugin_name}: no domain configured or discovered")
+                continue
 
         seen = set()
         outdir = os.path.join(enum_dir, plugin_name)
-        ext = cfg.get("ext", "txt")
+        ext = cfg.get("ext", "json")
         override = tool_overrides.get(plugin_name, {})
         timeout = int(override.get("timeout", cfg.get("timeout", default_timeout)))
         extra_args = override.get("extra_args", "").strip()
@@ -462,6 +475,7 @@ def build_enum_tasks(parsed_data, config, enum_dir, only=None, skip=None, domain
                     "id": task_id,
                     "plugin": plugin_name,
                     "native": True,
+                    "installed": True,
                     "host": host,
                     "port": port,
                     "hostname": svc.get("hostname", ""),
@@ -477,7 +491,7 @@ def build_enum_tasks(parsed_data, config, enum_dir, only=None, skip=None, domain
             ldap_scheme = "ldaps" if (svc.get("tls") or port == 636) else "ldap"
             nikto_ssl = "-ssl" if svc.get("tls") else ""
 
-            bin_name = os.path.basename(bin_path)
+            bin_name = os.path.basename(bin_path) if bin_path else cfg.get("binaries", [plugin_name])[0]
             template = cfg["cmd"]
             writes_file = bool(cfg.get("writes_file"))
 
@@ -497,7 +511,7 @@ def build_enum_tasks(parsed_data, config, enum_dir, only=None, skip=None, domain
                 outfile=outfile,
                 nikto_ssl=nikto_ssl,
                 ldap_scheme=ldap_scheme,
-                domain=resolved_domain,
+                domain=resolved_domain or "<domain>",
                 users_wordlist=wordlists.get("users", ""),
                 snmp_wordlist=wordlists.get("snmp", ""),
             )
@@ -508,10 +522,12 @@ def build_enum_tasks(parsed_data, config, enum_dir, only=None, skip=None, domain
                 "id": task_id,
                 "plugin": plugin_name,
                 "native": False,
+                "installed": installed,
                 "host": host,
                 "port": port,
                 "cmd": cmd,
                 "writes_file": writes_file,
+                "native_json_stdout": bool(cfg.get("native_json_stdout")),
                 "outdir": outdir,
                 "outfile": outfile,
                 "timeout": timeout,
@@ -604,6 +620,37 @@ def _run_native_task(task, proxy=None):
     return "ok"
 
 
+def _write_cli_output(task, stdout, stderr, returncode):
+    """Write CLI tool output as native JSON when produced, else a structured JSON envelope."""
+    if task.get("native_json_stdout") and stdout:
+        try:
+            parsed = json.loads(stdout)
+            with open(task["outfile"], "w", encoding="utf-8") as f:
+                json.dump(parsed, f, indent=2)
+            return
+        except json.JSONDecodeError:
+            pass
+
+    if task["outfile"].endswith(".json"):
+        payload = {
+            "plugin": task["plugin"],
+            "host": task["host"],
+            "port": task["port"],
+            "cmd": task["cmd"],
+            "returncode": returncode,
+            "stdout": stdout or "",
+            "stderr": stderr or "",
+        }
+        with open(task["outfile"], "w", encoding="utf-8") as f:
+            json.dump(payload, f, indent=2)
+    else:
+        with open(task["outfile"], "w", encoding="utf-8") as f:
+            if stdout:
+                f.write(stdout)
+            if stderr:
+                f.write("\n" + stderr)
+
+
 def _run_cli_task(task, jump_host=None, proxy=None):
     """Execute an external CLI task locally, via proxychains, or via SSH jump host."""
     os.makedirs(task["outdir"], exist_ok=True)
@@ -612,11 +659,7 @@ def _run_cli_task(task, jump_host=None, proxy=None):
 
     if jump_host:
         stdout, stderr, rc = ssh_exec(jump_host, cmd, timeout=timeout)
-        with open(task["outfile"], "w", encoding="utf-8") as f:
-            if stdout:
-                f.write(stdout)
-            if stderr:
-                f.write("\n" + stderr)
+        _write_cli_output(task, stdout, stderr, rc)
         return "ok" if rc == 0 else "failed"
 
     if proxy:
@@ -633,11 +676,7 @@ def _run_cli_task(task, jump_host=None, proxy=None):
             check=False,
         )
         if not task.get("writes_file") or not os.path.isfile(task["outfile"]):
-            with open(task["outfile"], "w", encoding="utf-8") as f:
-                if r.stdout:
-                    f.write(r.stdout)
-                if r.stderr:
-                    f.write("\n" + r.stderr)
+            _write_cli_output(task, r.stdout, r.stderr, r.returncode)
         return "ok" if r.returncode == 0 else "failed"
     except subprocess.TimeoutExpired:
         return "timeout"
@@ -662,12 +701,17 @@ def run_enum(
     cfg = config or {}
     paths = ensure_workspace(workspace_dir)
 
-    if not os.path.isfile(paths["parsed_json"]):
-        raise FileNotFoundError(
-            f"Parsed scan file not found: {paths['parsed_json']}. Run 'lsec parse' first."
-        )
+    parsed_path = paths["parsed_json"]
+    if not os.path.isfile(parsed_path):
+        legacy_parsed = os.path.join(paths["root"], "parsed.json")
+        if os.path.isfile(legacy_parsed):
+            parsed_path = legacy_parsed
+        else:
+            raise FileNotFoundError(
+                f"Parsed scan file not found: {paths['parsed_json']}. Run 'lsec parse' first."
+            )
 
-    with open(paths["parsed_json"], "r", encoding="utf-8") as f:
+    with open(parsed_path, "r", encoding="utf-8") as f:
         parsed_data = json.load(f)
 
     tasks, skipped_reasons = build_enum_tasks(

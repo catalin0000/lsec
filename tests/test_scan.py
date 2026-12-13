@@ -67,9 +67,22 @@ def test_generate_discovery_commands():
         profile="standard",
         tcp_only=True,
     )
-    assert len(cmds["naabu"]) == 1
+    assert len(cmds["naabu_tcp"]) == 1
     assert len(cmds["nmap_tcp"]) == 1
+    assert cmds["naabu_udp"] == []
     assert cmds["nmap_udp"] == []
+
+    cmds_both = generate_discovery_commands(
+        ["10.0.0.1"],
+        "/tmp/naabu-portsonly",
+        "/tmp/nmap-portsonly",
+        profile="standard",
+    )
+    assert len(cmds_both["naabu_tcp"]) == 1
+    assert len(cmds_both["nmap_tcp"]) == 1
+    assert len(cmds_both["naabu_udp"]) == 1
+    assert len(cmds_both["nmap_udp"]) == 1
+    assert "-p u:" in cmds_both["naabu_udp"][0]
 
 
 def test_parse_naabu_dir_and_hostname_normalization(tmp_path):
@@ -187,7 +200,64 @@ def test_run_scan_local_full_4_stage_pipeline(tmp_path, monkeypatch):
     joined = [" ".join(c) for c in full_cmds]
     assert any("-p 22,80,8443" in c and "10.0.0.1" in c for c in joined)
     assert any("-p 445" in c and "10.0.0.2" in c for c in joined)
+    assert (ws / "scan-outputs" / "openports-comparison" / "tcp-comparison.json").is_file()
     assert (ws / "scan-outputs" / "openports-comparison" / "comparison.json").is_file()
+
+
+def test_run_scan_tcp_then_udp_sequential_order(tmp_path, monkeypatch):
+    """Verify all 4 TCP steps complete before UDP Step 1 starts."""
+    tfile = tmp_path / "targets.txt"
+    tfile.write_text("10.0.0.1\n", encoding="utf-8")
+    ws = tmp_path / "ws"
+    events = []
+
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}" if name in ("naabu", "nmap") else None)
+
+    def fake_run(args, check=False):
+        cmd_str = " ".join(args)
+        if args[0] == "naabu":
+            out_idx = args.index("-o") + 1
+            if "-p u:" in cmd_str:
+                events.append("udp_naabu")
+                with open(args[out_idx], "w", encoding="utf-8") as f:
+                    f.write("10.0.0.1:53\n")
+            else:
+                events.append("tcp_naabu")
+                with open(args[out_idx], "w", encoding="utf-8") as f:
+                    f.write("10.0.0.1:80\n")
+        elif args[0] == "nmap":
+            oa_idx = args.index("-oA") + 1
+            if "-sU" in args and "-sV" not in args:
+                events.append("udp_nmap_portsonly")
+                with open(args[oa_idx] + ".gnmap", "w", encoding="utf-8") as f:
+                    f.write("Host: 10.0.0.1 ()\tPorts: 161/open/udp//snmp///\n")
+            elif "-sU" in args and "-sV" in args:
+                events.append("udp_nmap_full")
+            elif "-sV" not in args:
+                events.append("tcp_nmap_portsonly")
+                with open(args[oa_idx] + ".xml", "w", encoding="utf-8") as f:
+                    f.write(SAMPLE_PORTSONLY_XML)
+            else:
+                events.append("tcp_nmap_full")
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr("subprocess.run", fake_run)
+
+    rec = run_scan(
+        str(tfile),
+        workspace_dir=str(ws),
+        profile="standard",
+        wait=True,
+        resolve_dns=False,
+    )
+    assert rec["status"] == "completed"
+    # Every TCP step must occur before the first UDP step
+    first_udp = min(i for i, e in enumerate(events) if e.startswith("udp_"))
+    last_tcp = max(i for i, e in enumerate(events) if e.startswith("tcp_"))
+    assert last_tcp < first_udp
+    assert "udp_nmap_full" in events
+    udp_comp = json.loads((ws / "scan-outputs" / "openports-comparison" / "udp-comparison.json").read_text(encoding="utf-8"))
+    assert udp_comp["hosts"]["10.0.0.1"]["union"] == [53, 161]
 
 
 def test_run_scan_local_missing_naabu_graceful(tmp_path, monkeypatch):

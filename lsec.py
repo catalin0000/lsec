@@ -66,6 +66,8 @@ def cmd_parse(args, cfg):
         proxy=args.proxy or cfg.get("proxy"),
         timeout=cfg["probe_timeout"],
         workers=args.workers or cfg["probe_workers"],
+        config=cfg,
+        run_tools=args.run_tools,
     )
 
 
@@ -158,6 +160,7 @@ def build_parser():
     parse_p.add_argument("--jump-host", help="SSH jump host for remote probing")
     parse_p.add_argument("--proxy", help="SOCKS5 proxy URL (e.g. socks5://127.0.0.1:1080)")
     parse_p.add_argument("--workers", type=int, help="Concurrent probe workers")
+    parse_p.add_argument("--run-tools", action="store_true", help="Immediately run planned port-specific tools into parse-scans/")
     parse_p.set_defaults(func=cmd_parse)
 
     # enum

@@ -34,11 +34,11 @@ All engagement outputs are isolated inside a workspace directory (`-w <dir>`, de
 ### 2. Scan targets (`scan`)
 Supports IPs, CIDRs, hostnames, and URLs, with scan profiles (`quick`, `standard`, `full`, `stealth`, `udp-top`), exclusions, and remote SSH jump-host execution.
 
-Every scan runs a 4-stage pipeline:
-1. **Naabu port-only scan** (`scan-outputs/naabu-portsonly/`) — fast TCP port discovery only.
-2. **Nmap port-only scan** (`scan-outputs/nmap-portsonly/`) — simple TCP (and optional UDP) port identification with no scripts or version detection.
-3. **Open ports comparison** (`scan-outputs/openports-comparison/`) — compares open TCP ports between `naabu` and `nmap` (`comparison.json`, `comparison.txt`, `open-ports.txt`).
-4. **Per-IP full Nmap scan** (`scan-outputs/nmap-full-openportsonly/`) — runs full Nmap scripts/version detection (`-sV -sC`, or `-A` with `--sudo`) per IP on discovered open ports only.
+Every scan runs a 4-stage pipeline for **TCP first**, and once all 4 TCP stages finish, runs the same 4-stage pipeline for **UDP** (unless `--tcp-only` or `--udp-only` is set):
+1. **Naabu port-only scan** (`scan-outputs/naabu-portsonly/`) — fast port discovery only (`*.tcp.txt`, `*.udp.txt`).
+2. **Nmap port-only scan** (`scan-outputs/nmap-portsonly/`) — simple port identification with no scripts or version detection.
+3. **Open ports comparison** (`scan-outputs/openports-comparison/`) — compares open ports between `naabu` and `nmap` (`tcp-comparison.{json,txt}`, `udp-comparison.{json,txt}`, `*-open-ports.txt`).
+4. **Per-IP full Nmap scan** (`scan-outputs/nmap-full-openportsonly/`) — runs full Nmap scripts/version detection (`-sV -sC`, or `-A` with `--sudo`, and `-sU -sV -sC` for UDP) per IP on discovered open ports only.
 
 ```bash
 # Standard local 4-stage scan
@@ -60,18 +60,22 @@ Every scan runs a 4-stage pipeline:
 ./lsec.py retrieve -w eng1
 ```
 
-### 4. Parse Nmap XML & active TLS/HTTP probing (`parse`)
-Ingests all Nmap XML files (including NSE `<script>` outputs, CPEs, OS, MAC/vendor, deduplication across files) and runs concurrent TCP-only TLS and unauthenticated HTTP/HTTPS probes:
+### 4. Parse Nmap XML, TLS/HTTP probing & command planning (`parse`)
+Ingests full Nmap XMLs from `scan-outputs/nmap-full-openportsonly/` (merging any comparison-only open ports from `scan-outputs/openports-comparison/` as a safety net), runs concurrent TCP TLS and unauthenticated HTTP/HTTPS probes, and writes structured outputs into `<workspace>/parser-output/`:
+- `parser-output/parsed.json` — full parsed services, TLS/web metadata, hosts, and scripts
+- `parser-output/tls-ports.json` — identified TLS ports and certificate/cipher metadata
+- `parser-output/planned-commands.json` & `planned-commands.txt` — recommended port-specific tool commands (e.g. `testssl`, `sslscan`, `ssh-audit`, `httpx`, `nuclei`, `nikto`, `nxc-*`)
 
 ```bash
 ./lsec.py parse -w eng1
+./lsec.py parse -w eng1 --run-tools
 ./lsec.py parse -w eng1 --proxy socks5://127.0.0.1:1080
 ./lsec.py parse -w eng1 --jump-host jumpbox
 ./lsec.py parse -w eng1 --no-probe
 ```
 
-### 5. Automated enumeration (`enum`)
-Runs matching enumeration plugins (unauth web checks, TLS/SSH, Windows/AD/SMB, infra/network/DB) concurrently with automatic resume via `state.json`:
+### 5. Automated port-specific tool execution (`enum`)
+Runs matching tools (TLS checks like `testssl`/`sslscan` on TLS ports, `ssh-audit` on SSH ports, unauth web checks, Windows/AD/SMB, infra/network/DB) concurrently with automatic resume via `state.json`. All tool outputs are written in **JSON** (native JSON where supported, structured JSON envelope otherwise) under `<workspace>/parse-scans/<tool-name>/`:
 
 ```bash
 # Run all matching available plugins

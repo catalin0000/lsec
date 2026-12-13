@@ -39,7 +39,31 @@ def test_parse_nmap_deduplicates_and_handles_malformed(sample_workspace):
     assert "http-title" in http["scripts"]
     assert "http-server-header" in http["scripts"]
     assert "cpe:/a:igor_sysoev:nginx:1.24" in http["cpes"]
-    assert (sample_workspace / "parsed.json").is_file()
+    assert (sample_workspace / "parser-output" / "parsed.json").is_file()
+    assert (sample_workspace / "parser-output" / "tls-ports.json").is_file()
+    assert (sample_workspace / "parser-output" / "planned-commands.json").is_file()
+    assert (sample_workspace / "parser-output" / "planned-commands.txt").is_file()
+
+    tls_doc = json.loads((sample_workspace / "parser-output" / "tls-ports.json").read_text(encoding="utf-8"))
+    assert tls_doc["tls_count"] >= 1
+    planned_doc = json.loads((sample_workspace / "parser-output" / "planned-commands.json").read_text(encoding="utf-8"))
+    assert any(c["plugin"] == "ssh-audit" for c in planned_doc["commands"])
+    assert any(c["plugin"] == "testssl" for c in planned_doc["commands"])
+    assert any(c["plugin"] == "sslscan" for c in planned_doc["commands"])
+
+
+def test_parse_nmap_merges_comparison_fallback_ports(sample_workspace):
+    comp_dir = sample_workspace / "scan-outputs" / "openports-comparison"
+    comp_dir.mkdir(parents=True, exist_ok=True)
+    comp = {
+        "protocol": "tcp",
+        "hosts": {"10.0.0.10": {"union": [22, 9443]}},
+    }
+    (comp_dir / "tcp-comparison.json").write_text(json.dumps(comp), encoding="utf-8")
+
+    data = parse_nmap(workspace_dir=str(sample_workspace), probe=False)
+    ports = {(s["host"], s["port"], s["protocol"]) for s in data["services"]}
+    assert ("10.0.0.10", 9443, "tcp") in ports
 
 
 def test_deduplicate_services_merges_fields():

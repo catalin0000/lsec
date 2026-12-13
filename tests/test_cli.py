@@ -12,7 +12,7 @@ def test_cli_builds_all_subcommands():
         ["scan", "-f", "targets.txt", "--profile", "quick", "--tcp-only"],
         ["status", "-w", "ws1"],
         ["retrieve", "-w", "ws1", "--jump-host", "jump"],
-        ["parse", "-w", "ws1", "--no-probe"],
+        ["parse", "-w", "ws1", "--no-probe", "--run-tools"],
         ["enum", "-w", "ws1", "--only", "ssh-audit,nuclei", "--export-cmds"],
         ["auto", "-f", "targets.txt", "-w", "ws1", "--dry-run"],
     ]:

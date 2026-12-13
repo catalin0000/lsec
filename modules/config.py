@@ -88,6 +88,8 @@ def get_workspace_paths(workspace_dir):
     nmap_portsonly_dir = os.path.join(scan_dir, "nmap-portsonly")
     comparison_dir = os.path.join(scan_dir, "openports-comparison")
     nmap_full_dir = os.path.join(scan_dir, "nmap-full-openportsonly")
+    parser_output_dir = os.path.join(root, "parser-output")
+    parse_scans_dir = os.path.join(root, "parse-scans")
     return {
         "root": root,
         "state": os.path.join(root, "state.json"),
@@ -101,8 +103,13 @@ def get_workspace_paths(workspace_dir):
         "nmap_dir": nmap_full_dir,
         "commands_file": os.path.join(scan_dir, "scan-commands.txt"),
         "remote_manifest": os.path.join(scan_dir, ".remote-manifest.json"),
-        "parsed_json": os.path.join(root, "parsed.json"),
-        "enum_dir": os.path.join(root, "enum-output"),
+        "parser_output_dir": parser_output_dir,
+        "parsed_json": os.path.join(parser_output_dir, "parsed.json"),
+        "tls_ports_json": os.path.join(parser_output_dir, "tls-ports.json"),
+        "planned_commands_json": os.path.join(parser_output_dir, "planned-commands.json"),
+        "planned_commands_txt": os.path.join(parser_output_dir, "planned-commands.txt"),
+        "parse_scans_dir": parse_scans_dir,
+        "enum_dir": parse_scans_dir,
         "cmds_dir": os.path.join(root, "cmds"),
     }
 
@@ -117,7 +124,8 @@ def ensure_workspace(workspace_dir):
         "nmap_portsonly_dir",
         "comparison_dir",
         "nmap_full_dir",
-        "enum_dir",
+        "parser_output_dir",
+        "parse_scans_dir",
     ):
         os.makedirs(paths[key], exist_ok=True)
     return paths

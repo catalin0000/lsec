@@ -79,6 +79,9 @@ def test_run_enum_executes_and_resumes(sample_workspace, monkeypatch):
     res1 = run_enum(workspace_dir=str(sample_workspace), config=DEFAULT_CONFIG, only=["ssh-audit"])
     assert res1["completed"] == 1
     assert mock_run.call_count == 1
+    ssh_out = sample_workspace / "parse-scans" / "ssh-audit" / "10.0.0.10_22.json"
+    assert ssh_out.is_file()
+    assert json.loads(ssh_out.read_text(encoding="utf-8")) == {"ok": True}
 
     # Second run should skip completed task (resume)
     res2 = run_enum(workspace_dir=str(sample_workspace), config=DEFAULT_CONFIG, only=["ssh-audit"])
@@ -89,3 +92,19 @@ def test_run_enum_executes_and_resumes(sample_workspace, monkeypatch):
     res3 = run_enum(workspace_dir=str(sample_workspace), config=DEFAULT_CONFIG, only=["ssh-audit"], force=True)
     assert res3["pending"] == 1
     assert mock_run.call_count == 2
+
+
+def test_run_enum_wraps_non_json_tool_output_as_json(sample_workspace, monkeypatch):
+    parse_nmap(workspace_dir=str(sample_workspace), probe=False)
+    monkeypatch.setattr("modules.enum.resolve_tool", lambda bins: "/usr/bin/sslscan" if "sslscan" in bins else None)
+    mock_run = MagicMock(return_value=subprocess.CompletedProcess(["bash"], 0, "TLSv1.3 enabled\n", ""))
+    monkeypatch.setattr(subprocess, "run", mock_run)
+
+    res = run_enum(workspace_dir=str(sample_workspace), config=DEFAULT_CONFIG, only=["sslscan"])
+    assert res["completed"] == 1
+    out = sample_workspace / "parse-scans" / "sslscan" / "10.0.0.10_8443.json"
+    assert out.is_file()
+    data = json.loads(out.read_text(encoding="utf-8"))
+    assert data["plugin"] == "sslscan"
+    assert data["returncode"] == 0
+    assert "TLSv1.3 enabled" in data["stdout"]

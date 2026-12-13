@@ -8,7 +8,8 @@ from xml.etree import ElementTree
 from rich.console import Console
 from rich.table import Table
 
-from modules.config import get_workspace_paths, load_state, save_state
+from modules.config import DEFAULT_CONFIG, get_workspace_paths, load_state, save_state
+from modules.enum import build_enum_tasks, run_enum
 from modules.probes import probe_services
 from modules.targets import load_hosts_map
 
@@ -245,6 +246,143 @@ def _print_summary(data):
     )
 
 
+def _load_comparison_open_ports(comparison_dir):
+    """Load union open ports from openports-comparison/{tcp,udp}-comparison.json as safety net."""
+    extra_services = []
+    if not os.path.isdir(comparison_dir):
+        return extra_services
+
+    seen_files = []
+    for fname, default_proto in (
+        ("tcp-comparison.json", "tcp"),
+        ("udp-comparison.json", "udp"),
+        ("comparison.json", "tcp"),
+    ):
+        fpath = os.path.join(comparison_dir, fname)
+        if os.path.isfile(fpath):
+            seen_files.append((fpath, default_proto))
+
+    seen_keys = set()
+    for fpath, default_proto in seen_files:
+        try:
+            with open(fpath, "r", encoding="utf-8") as f:
+                comp = json.load(f)
+        except (json.JSONDecodeError, OSError):
+            continue
+        proto = comp.get("protocol", default_proto).lower()
+        for ip, info in comp.get("hosts", {}).items():
+            for port in info.get("union", []):
+                key = (ip, int(port), proto)
+                if key in seen_keys:
+                    continue
+                seen_keys.add(key)
+                extra_services.append({
+                    "host": ip,
+                    "hostname": "",
+                    "os": "",
+                    "port": int(port),
+                    "protocol": proto,
+                    "state": "open",
+                    "service": "unknown",
+                    "product": "",
+                    "version": "",
+                    "extrainfo": "",
+                    "tunnel": "",
+                    "method": "comparison",
+                    "conf": "",
+                    "cpes": [],
+                    "scripts": {},
+                })
+    return extra_services
+
+
+def _write_parser_outputs(paths, parsed_data, config, output=None):
+    """Write parsed.json, tls-ports.json, planned-commands.json, and planned-commands.txt."""
+    os.makedirs(paths["parser_output_dir"], exist_ok=True)
+    output_path = output or paths["parsed_json"]
+    os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
+    with open(output_path, "w", encoding="utf-8") as f:
+        json.dump(parsed_data, f, indent=2)
+    print(f"[+] Wrote: {output_path}")
+
+    tls_ports = [
+        {
+            "host": svc["host"],
+            "hostname": svc.get("hostname", ""),
+            "port": svc["port"],
+            "protocol": svc["protocol"],
+            "service": svc["service"],
+            "detected_by": svc.get("tls_detected_by", "unknown"),
+            "tls_info": svc.get("tls_info", {}),
+        }
+        for svc in parsed_data["services"]
+        if svc.get("tls")
+    ]
+    with open(paths["tls_ports_json"], "w", encoding="utf-8") as f:
+        json.dump(
+            {
+                "parsed_at": parsed_data["parsed_at"],
+                "tls_count": len(tls_ports),
+                "tls_ports": tls_ports,
+            },
+            f,
+            indent=2,
+        )
+    print(f"[+] Wrote: {paths['tls_ports_json']}")
+
+    cfg = config or DEFAULT_CONFIG
+    planned_tasks, _ = build_enum_tasks(
+        parsed_data,
+        cfg,
+        paths["parse_scans_dir"],
+        include_unavailable=True,
+    )
+    planned_payload = {
+        "parsed_at": parsed_data["parsed_at"],
+        "parse_scans_dir": paths["parse_scans_dir"],
+        "total_commands": len(planned_tasks),
+        "commands": [
+            {
+                "id": t["id"],
+                "plugin": t["plugin"],
+                "host": t["host"],
+                "port": t["port"],
+                "native": bool(t.get("native")),
+                "installed": bool(t.get("installed", True)),
+                "cmd": t.get("cmd", f"[native:{t['plugin']}] {t['host']}:{t['port']}"),
+                "outfile": t["outfile"],
+            }
+            for t in planned_tasks
+        ],
+    }
+    with open(paths["planned_commands_json"], "w", encoding="utf-8") as f:
+        json.dump(planned_payload, f, indent=2)
+    print(f"[+] Wrote: {paths['planned_commands_json']}")
+
+    by_tool = {}
+    for item in planned_payload["commands"]:
+        by_tool.setdefault(item["plugin"], []).append(item)
+
+    txt_lines = [
+        "Planned Tool Commands",
+        "=====================",
+        f"Total planned commands: {len(planned_tasks)}",
+        f"Output directory: {paths['parse_scans_dir']}",
+        "",
+    ]
+    for plugin, items in sorted(by_tool.items()):
+        txt_lines.append(f"[{plugin}]")
+        for item in items:
+            suffix = "" if item["installed"] else "  # [not installed]"
+            txt_lines.append(f"  {item['cmd']}{suffix}")
+        txt_lines.append("")
+
+    with open(paths["planned_commands_txt"], "w", encoding="utf-8") as f:
+        f.write("\n".join(txt_lines))
+    print(f"[+] Wrote: {paths['planned_commands_txt']}")
+    return planned_payload
+
+
 def parse_nmap(
     workspace_dir="workspace",
     scan_dir=None,
@@ -254,43 +392,50 @@ def parse_nmap(
     proxy=None,
     timeout=3.0,
     workers=50,
+    config=None,
+    run_tools=False,
 ):
-    """Parse all Nmap XML files, run optional active probes, and write parsed.json."""
+    """Parse full Nmap XMLs (+ comparison fallback), run TLS/HTTP probes, and write parser-output/."""
+    paths = get_workspace_paths(workspace_dir)
     nmap_dir = _find_nmap_dir(workspace_dir, scan_dir=scan_dir)
-    if not nmap_dir:
+    comparison_services = _load_comparison_open_ports(paths["comparison_dir"])
+
+    if not nmap_dir and not comparison_services:
         raise FileNotFoundError(
             f"No Nmap .xml files found (checked workspace '{workspace_dir}' and scan_dir '{scan_dir}')"
         )
 
-    xml_files = sorted(f for f in os.listdir(nmap_dir) if f.endswith(".xml"))
-    print(f"[*] Parsing {len(xml_files)} Nmap XML file(s) from {nmap_dir}...")
-
     all_hosts_meta = {}
     raw_services = []
 
-    for xml_file in xml_files:
-        h_meta, svcs = parse_nmap_xml(os.path.join(nmap_dir, xml_file))
-        for ip, meta in h_meta.items():
-            if ip not in all_hosts_meta:
-                all_hosts_meta[ip] = meta
-            else:
-                for hn in meta["hostnames"]:
-                    if hn not in all_hosts_meta[ip]["hostnames"]:
-                        all_hosts_meta[ip]["hostnames"].append(hn)
-                if not all_hosts_meta[ip]["os"] and meta["os"]:
-                    all_hosts_meta[ip]["os"] = meta["os"]
-                if not all_hosts_meta[ip]["mac"] and meta["mac"]:
-                    all_hosts_meta[ip]["mac"] = meta["mac"]
-                    all_hosts_meta[ip]["vendor"] = meta["vendor"]
-                all_hosts_meta[ip]["scripts"].update(meta["scripts"])
-        raw_services.extend(svcs)
+    if nmap_dir:
+        xml_files = sorted(f for f in os.listdir(nmap_dir) if f.endswith(".xml"))
+        print(f"[*] Parsing {len(xml_files)} Nmap XML file(s) from {nmap_dir}...")
+        for xml_file in xml_files:
+            h_meta, svcs = parse_nmap_xml(os.path.join(nmap_dir, xml_file))
+            for ip, meta in h_meta.items():
+                if ip not in all_hosts_meta:
+                    all_hosts_meta[ip] = meta
+                else:
+                    for hn in meta["hostnames"]:
+                        if hn not in all_hosts_meta[ip]["hostnames"]:
+                            all_hosts_meta[ip]["hostnames"].append(hn)
+                    if not all_hosts_meta[ip]["os"] and meta["os"]:
+                        all_hosts_meta[ip]["os"] = meta["os"]
+                    if not all_hosts_meta[ip]["mac"] and meta["mac"]:
+                        all_hosts_meta[ip]["mac"] = meta["mac"]
+                        all_hosts_meta[ip]["vendor"] = meta["vendor"]
+                    all_hosts_meta[ip]["scripts"].update(meta["scripts"])
+            raw_services.extend(svcs)
+
+    if comparison_services:
+        raw_services.extend(comparison_services)
 
     services = deduplicate_services(raw_services)
     if not services:
         raise ValueError("No open services found in any Nmap XML files")
 
     # Enrich with hosts-map.json if present
-    paths = get_workspace_paths(workspace_dir)
     hosts_map = load_hosts_map(paths["hosts_map"])
     ip_to_hostnames = hosts_map.get("ip_to_hostnames", {})
     for ip, hnames in ip_to_hostnames.items():
@@ -349,7 +494,7 @@ def parse_nmap(
             web_targets.append(url)
 
     parsed_data = {
-        "scan_dir": nmap_dir,
+        "scan_dir": nmap_dir or paths["comparison_dir"],
         "parsed_at": datetime.now(timezone.utc).isoformat(),
         "host_count": len(hosts),
         "service_count": len(services),
@@ -362,15 +507,20 @@ def parse_nmap(
         "tls_targets": sorted(set(tls_targets)),
     }
 
-    output_path = output or paths["parsed_json"]
-    os.makedirs(os.path.dirname(os.path.abspath(output_path)), exist_ok=True)
-    with open(output_path, "w", encoding="utf-8") as f:
-        json.dump(parsed_data, f, indent=2)
-    print(f"[+] Wrote: {output_path}")
+    _write_parser_outputs(paths, parsed_data, config=config, output=output)
 
     state = load_state(workspace_dir)
     state["parsed_at"] = parsed_data["parsed_at"]
     save_state(workspace_dir, state)
 
     _print_summary(parsed_data)
+
+    if run_tools:
+        run_enum(
+            workspace_dir=workspace_dir,
+            config=config or DEFAULT_CONFIG,
+            jump_host=jump_host,
+            proxy=proxy,
+        )
+
     return parsed_data

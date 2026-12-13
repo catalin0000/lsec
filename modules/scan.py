@@ -1,4 +1,9 @@
-"""4-stage scanning pipeline: naabu port-only -> nmap port-only -> compare -> per-IP full nmap."""
+"""4-stage scanning pipeline (TCP iteration, then UDP iteration):
+1. naabu port-only -> scan-outputs/naabu-portsonly/
+2. nmap port-only  -> scan-outputs/nmap-portsonly/
+3. compare ports   -> scan-outputs/openports-comparison/
+4. per-IP full nmap on open ports -> scan-outputs/nmap-full-openportsonly/
+"""
 
 import concurrent.futures
 import json
@@ -23,30 +28,46 @@ from modules.config import (
 from modules.ssh import ssh_exec, sync_from_remote, sync_to_remote
 from modules.targets import load_targets, resolve_targets, save_hosts_map
 
+TOP_UDP_PORTS = (
+    53, 67, 68, 69, 88, 111, 123, 135, 137, 138, 161, 162, 389, 445,
+    500, 514, 520, 623, 631, 1194, 1434, 1645, 1646, 1701, 1812, 1813,
+    1900, 2049, 4500, 5060, 5353, 5632, 11211,
+)
+
+
+def _naabu_udp_port_arg(ports=TOP_UDP_PORTS):
+    return ",".join(f"u:{p}" for p in ports)
+
+
 SCAN_PROFILES = {
     "quick": {
         "naabu_args": "-top-ports 100",
         "nmap_portsonly_args": "--top-ports 100 -T4 --open",
+        "naabu_udp_args": None,
         "udp_portsonly_args": None,
     },
     "standard": {
         "naabu_args": "-top-ports 1000",
         "nmap_portsonly_args": "--top-ports 1000 -T4 --open",
+        "naabu_udp_args": f"-p {_naabu_udp_port_arg()}",
         "udp_portsonly_args": "-sU --top-ports 100 -T4 --open",
     },
     "full": {
         "naabu_args": "-p -",
         "nmap_portsonly_args": "-p- --min-rate 1000 -T4 --open",
+        "naabu_udp_args": f"-p {_naabu_udp_port_arg()}",
         "udp_portsonly_args": "-sU --top-ports 200 -T4 --open",
     },
     "stealth": {
         "naabu_args": "-top-ports 1000 -rate 200",
         "nmap_portsonly_args": "-sS --top-ports 1000 -T2 --open",
+        "naabu_udp_args": f"-p {_naabu_udp_port_arg()} -rate 200",
         "udp_portsonly_args": "-sU --top-ports 50 -T2 --open",
     },
     "udp-top": {
         "naabu_args": None,
         "nmap_portsonly_args": None,
+        "naabu_udp_args": f"-p {_naabu_udp_port_arg()}",
         "udp_portsonly_args": "-sU --top-ports 200 -T4 --open",
     },
 }
@@ -95,8 +116,8 @@ def build_nmap_full_cmd(ip, ports, out_prefix, use_sudo=False, excludes=None, pr
     )
 
 
-def parse_naabu_dir(naabu_dir, hosts_map=None):
-    """Parse all *.txt files in naabu-portsonly/ into {ip_or_host: sorted_ports}."""
+def parse_naabu_dir(naabu_dir, hosts_map=None, protocol="tcp"):
+    """Parse *.txt files in naabu-portsonly/ for protocol ('tcp' or 'udp')."""
     reverse_hosts = {}
     if hosts_map:
         for ip, names in hosts_map.items():
@@ -107,8 +128,13 @@ def parse_naabu_dir(naabu_dir, hosts_map=None):
     if not os.path.isdir(naabu_dir):
         return ports_by_host
 
+    proto = protocol.lower()
     for fname in sorted(os.listdir(naabu_dir)):
         if not fname.endswith(".txt"):
+            continue
+        if proto == "udp" and not fname.endswith(".udp.txt"):
+            continue
+        if proto == "tcp" and fname.endswith(".udp.txt"):
             continue
         fpath = os.path.join(naabu_dir, fname)
         if not os.path.isfile(fpath):
@@ -220,11 +246,13 @@ def compare_open_ports(
     comparison_dir,
     hosts_map=None,
     naabu_skipped=False,
+    protocol="tcp",
 ):
-    """Step 3: Compare open TCP ports between naabu and nmap and write comparison outputs."""
+    """Step 3: Compare open ports between naabu and nmap for protocol ('tcp' or 'udp')."""
     os.makedirs(comparison_dir, exist_ok=True)
-    naabu_map = parse_naabu_dir(naabu_dir, hosts_map=hosts_map)
-    nmap_map = parse_nmap_portsonly_dir(nmap_portsonly_dir, protocol="tcp")
+    proto = protocol.lower()
+    naabu_map = parse_naabu_dir(naabu_dir, hosts_map=hosts_map, protocol=proto)
+    nmap_map = parse_nmap_portsonly_dir(nmap_portsonly_dir, protocol=proto)
 
     all_ips = sorted(set(naabu_map) | set(nmap_map))
     hosts = {}
@@ -251,6 +279,7 @@ def compare_open_ports(
         }
 
     result = {
+        "protocol": proto,
         "naabu_skipped": bool(naabu_skipped),
         "summary": {
             "total_hosts": len(all_ips),
@@ -260,18 +289,14 @@ def compare_open_ports(
         "hosts": hosts,
     }
 
-    json_path = os.path.join(comparison_dir, "comparison.json")
-    with open(json_path, "w", encoding="utf-8") as f:
-        json.dump(result, f, indent=2)
-
     txt_lines = [
-        "Open Ports Comparison (naabu vs nmap)",
-        "=====================================",
+        f"Open {proto.upper()} Ports Comparison (naabu vs nmap)",
+        "=========================================",
     ]
     if naabu_skipped:
         txt_lines.append("Note: naabu was skipped (not installed).")
     txt_lines.append(
-        f"Hosts: {len(all_ips)} | Unique open ports: {total_unique_ports} | "
+        f"Hosts: {len(all_ips)} | Unique open {proto.upper()} ports: {total_unique_ports} | "
         f"Hosts with differences: {hosts_with_differences}"
     )
     txt_lines.append("")
@@ -285,21 +310,26 @@ def compare_open_ports(
         txt_lines.append(f"  Union:      {_fmt_ports(info['union'])}")
         txt_lines.append("")
 
-    txt_path = os.path.join(comparison_dir, "comparison.txt")
-    with open(txt_path, "w", encoding="utf-8") as f:
-        f.write("\n".join(txt_lines))
-
     open_ports_lines = [
         f"{ip}: {','.join(str(p) for p in info['union'])}"
         for ip, info in hosts.items()
         if info["union"]
     ]
-    open_ports_path = os.path.join(comparison_dir, "open-ports.txt")
-    with open(open_ports_path, "w", encoding="utf-8") as f:
-        f.write("\n".join(open_ports_lines) + ("\n" if open_ports_lines else ""))
+
+    prefixes = [f"{proto}-"]
+    if proto == "tcp":
+        prefixes.append("")
+
+    for pref in prefixes:
+        with open(os.path.join(comparison_dir, f"{pref}comparison.json"), "w", encoding="utf-8") as f:
+            json.dump(result, f, indent=2)
+        with open(os.path.join(comparison_dir, f"{pref}comparison.txt"), "w", encoding="utf-8") as f:
+            f.write("\n".join(txt_lines))
+        with open(os.path.join(comparison_dir, f"{pref}open-ports.txt"), "w", encoding="utf-8") as f:
+            f.write("\n".join(open_ports_lines) + ("\n" if open_ports_lines else ""))
 
     console = Console()
-    table = Table(title="Open Ports Comparison (naabu vs nmap)")
+    table = Table(title=f"Open {proto.upper()} Ports Comparison (naabu vs nmap)")
     table.add_column("Host", style="cyan")
     table.add_column("Naabu")
     table.add_column("Nmap")
@@ -331,30 +361,32 @@ def generate_discovery_commands(
     use_sudo=False,
     excludes=None,
 ):
-    """Generate Step 1 (naabu) and Step 2 (nmap port-only) commands for all targets."""
+    """Generate Step 1 (naabu) and Step 2 (nmap port-only) commands for TCP and UDP."""
     if profile not in SCAN_PROFILES:
         raise ValueError(f"Unknown scan profile: {profile}. Choose from: {', '.join(SCAN_PROFILES)}")
     if tcp_only and udp_only:
         raise ValueError("Cannot specify both --tcp-only and --udp-only")
 
     prof = SCAN_PROFILES[profile]
-    naabu_args = None if udp_only else prof["naabu_args"]
+    naabu_tcp_args = None if udp_only else prof["naabu_args"]
     nmap_tcp_args = None if udp_only else prof["nmap_portsonly_args"]
+    naabu_udp_args = None if tcp_only else prof["naabu_udp_args"]
     nmap_udp_args = None if tcp_only else prof["udp_portsonly_args"]
 
-    naabu_cmds = []
+    naabu_tcp_cmds = []
     nmap_tcp_cmds = []
+    naabu_udp_cmds = []
     nmap_udp_cmds = []
 
     for target in targets:
         sanitized = sanitize_name(target)
-        if naabu_args:
-            out_file = os.path.join(naabu_dir, f"{sanitized}.txt")
-            naabu_cmds.append(
+        if naabu_tcp_args:
+            out_file = os.path.join(naabu_dir, f"{sanitized}.tcp.txt")
+            naabu_tcp_cmds.append(
                 build_naabu_cmd(
                     target,
                     out_file,
-                    naabu_args=naabu_args,
+                    naabu_args=naabu_tcp_args,
                     use_sudo=use_sudo,
                     excludes=excludes,
                 )
@@ -366,6 +398,17 @@ def generate_discovery_commands(
                     target,
                     out_prefix,
                     nmap_args=nmap_tcp_args,
+                    use_sudo=use_sudo,
+                    excludes=excludes,
+                )
+            )
+        if naabu_udp_args:
+            out_file = os.path.join(naabu_dir, f"{sanitized}.udp.txt")
+            naabu_udp_cmds.append(
+                build_naabu_cmd(
+                    target,
+                    out_file,
+                    naabu_args=naabu_udp_args,
                     use_sudo=use_sudo,
                     excludes=excludes,
                 )
@@ -383,8 +426,9 @@ def generate_discovery_commands(
             )
 
     return {
-        "naabu": naabu_cmds,
+        "naabu_tcp": naabu_tcp_cmds,
         "nmap_tcp": nmap_tcp_cmds,
+        "naabu_udp": naabu_udp_cmds,
         "nmap_udp": nmap_udp_cmds,
     }
 
@@ -410,8 +454,9 @@ def _run_commands_parallel(commands, parallelism):
 
 def write_pipeline_script(
     script_path,
-    naabu_cmds,
+    naabu_tcp_cmds,
     nmap_tcp_cmds,
+    naabu_udp_cmds,
     nmap_udp_cmds,
     scan_dir,
     hosts_map_path,
@@ -419,7 +464,7 @@ def write_pipeline_script(
     use_sudo=False,
     excludes=None,
 ):
-    """Write a self-contained bash script for the 4-stage scan pipeline (remote or tmux)."""
+    """Write a self-contained bash script for sequential TCP -> UDP 4-stage scanning."""
     naabu_dir = f"{scan_dir}/naabu-portsonly"
     nmap_portsonly_dir = f"{scan_dir}/nmap-portsonly"
     comparison_dir = f"{scan_dir}/openports-comparison"
@@ -430,8 +475,10 @@ def write_pipeline_script(
     tcp_full_args = "-A -T4" if use_sudo else "-sV -sC -T4"
     udp_full_args = "-sU -sV -sC -T4"
 
-    naabu_block = "\n".join(naabu_cmds)
-    nmap_block = "\n".join(nmap_tcp_cmds + nmap_udp_cmds)
+    naabu_tcp_block = "\n".join(naabu_tcp_cmds)
+    nmap_tcp_block = "\n".join(nmap_tcp_cmds)
+    naabu_udp_block = "\n".join(naabu_udp_cmds)
+    nmap_udp_block = "\n".join(nmap_udp_cmds)
 
     script = f"""#!/usr/bin/env bash
 set -uo pipefail
@@ -460,36 +507,13 @@ run_cmd_file() {{
     fi
 }}
 
-# Step 1: naabu port-only scan
-NAABU_SKIPPED=0
-cat <<'EOF_NAABU' > "$SCAN_DIR/.step1-naabu.cmds"
-{naabu_block}
-EOF_NAABU
-if [ -s "$SCAN_DIR/.step1-naabu.cmds" ]; then
-    if command -v naabu >/dev/null 2>&1; then
-        echo "[*] Step 1/4: Running naabu port-only scan..."
-        run_cmd_file "$SCAN_DIR/.step1-naabu.cmds"
-    else
-        echo "[!] naabu not found — skipping Step 1 (naabu-portsonly)"
-        NAABU_SKIPPED=1
-    fi
-fi
-
-# Step 2: nmap port-only scan
-cat <<'EOF_NMAP' > "$SCAN_DIR/.step2-nmap.cmds"
-{nmap_block}
-EOF_NMAP
-if [ -s "$SCAN_DIR/.step2-nmap.cmds" ]; then
-    echo "[*] Step 2/4: Running nmap port-only scan..."
-    run_cmd_file "$SCAN_DIR/.step2-nmap.cmds"
-fi
-
-# Step 3: Compare open ports between naabu and nmap
-echo "[*] Step 3/4: Comparing open ports (naabu vs nmap)..."
-python3 - "$NAABU_DIR" "$NMAP_PORTS_DIR" "$COMP_DIR" "$HOSTS_MAP" "$NAABU_SKIPPED" <<'EOF_PY'
+compare_proto() {{
+    local proto="$1"
+    local naabu_skipped="$2"
+    python3 - "$NAABU_DIR" "$NMAP_PORTS_DIR" "$COMP_DIR" "$HOSTS_MAP" "$proto" "$naabu_skipped" <<'EOF_PY'
 import json, os, re, sys, xml.etree.ElementTree as ET
 
-naabu_dir, nmap_dir, comp_dir, hosts_map_path, naabu_skipped = sys.argv[1:6]
+naabu_dir, nmap_dir, comp_dir, hosts_map_path, proto, naabu_skipped = sys.argv[1:7]
 naabu_skipped = naabu_skipped == "1"
 
 reverse_hosts = {{}}
@@ -508,6 +532,10 @@ if os.path.isdir(naabu_dir):
     for fn in sorted(os.listdir(naabu_dir)):
         if not fn.endswith(".txt"):
             continue
+        if proto == "udp" and not fn.endswith(".udp.txt"):
+            continue
+        if proto == "tcp" and fn.endswith(".udp.txt"):
+            continue
         with open(os.path.join(naabu_dir, fn), "r", encoding="utf-8", errors="ignore") as f:
             for line in f:
                 line = line.strip()
@@ -518,10 +546,8 @@ if os.path.isdir(naabu_dir):
                     ip = reverse_hosts.get(h.strip().lower(), h.strip())
                     naabu_map.setdefault(ip, set()).add(int(p.strip()))
 
-def parse_nmap(proto):
-    res = {{}}
-    if not os.path.isdir(nmap_dir):
-        return res
+nmap_map = {{}}
+if os.path.isdir(nmap_dir):
     files = sorted(os.listdir(nmap_dir))
     xml_stems = set()
     for fn in files:
@@ -541,7 +567,7 @@ def parse_nmap(proto):
                             continue
                         st = pel.find("state")
                         if st is not None and st.get("state") == "open" and pel.get("portid", "").isdigit():
-                            res.setdefault(ip, set()).add(int(pel.get("portid")))
+                            nmap_map.setdefault(ip, set()).add(int(pel.get("portid")))
             except Exception:
                 pass
     for fn in files:
@@ -551,19 +577,15 @@ def parse_nmap(proto):
                     if line.startswith("Host:") and "Ports:" in line:
                         ip = line.split()[1].strip()
                         for m in re.finditer(rf"(\\d+)/open/{{proto}}/", line):
-                            res.setdefault(ip, set()).add(int(m.group(1)))
-    return res
+                            nmap_map.setdefault(ip, set()).add(int(m.group(1)))
 
-nmap_tcp = parse_nmap("tcp")
-nmap_udp = parse_nmap("udp")
-
-all_ips = sorted(set(naabu_map) | set(nmap_tcp))
+all_ips = sorted(set(naabu_map) | set(nmap_map))
 hosts = {{}}
 total_ports = 0
 diffs = 0
 for ip in all_ips:
     ns = naabu_map.get(ip, set())
-    ms = nmap_tcp.get(ip, set())
+    ms = nmap_map.get(ip, set())
     both = sorted(ns & ms)
     n_only = sorted(ns - ms)
     m_only = sorted(ms - ns)
@@ -573,53 +595,90 @@ for ip in all_ips:
         diffs += 1
     hosts[ip] = {{"naabu": sorted(ns), "nmap": sorted(ms), "both": both, "naabu_only": n_only, "nmap_only": m_only, "union": union}}
 
-with open(os.path.join(comp_dir, "comparison.json"), "w", encoding="utf-8") as f:
-    json.dump({{"naabu_skipped": naabu_skipped, "summary": {{"total_hosts": len(all_ips), "total_unique_ports": total_ports, "hosts_with_differences": diffs}}, "hosts": hosts}}, f, indent=2)
-
+payload = {{"protocol": proto, "naabu_skipped": naabu_skipped, "summary": {{"total_hosts": len(all_ips), "total_unique_ports": total_ports, "hosts_with_differences": diffs}}, "hosts": hosts}}
 fmt = lambda ps: ",".join(str(p) for p in ps) if ps else "-"
-lines = ["Open Ports Comparison (naabu vs nmap)", "=====================================", f"Hosts: {{len(all_ips)}} | Unique open ports: {{total_ports}} | Hosts with differences: {{diffs}}", ""]
+lines = [f"Open {{proto.upper()}} Ports Comparison (naabu vs nmap)", "=========================================", f"Hosts: {{len(all_ips)}} | Unique open {{proto.upper()}} ports: {{total_ports}} | Hosts with differences: {{diffs}}", ""]
 for ip, info in hosts.items():
     lines += [f"Host: {{ip}}", f"  Naabu:      {{fmt(info['naabu'])}}", f"  Nmap:       {{fmt(info['nmap'])}}", f"  Both:       {{fmt(info['both'])}}", f"  Naabu-only: {{fmt(info['naabu_only'])}}", f"  Nmap-only:  {{fmt(info['nmap_only'])}}", f"  Union:      {{fmt(info['union'])}}", ""]
-with open(os.path.join(comp_dir, "comparison.txt"), "w", encoding="utf-8") as f:
-    f.write("\\n".join(lines))
-
 open_lines = [f"{{ip}}: {{','.join(str(p) for p in info['union'])}}" for ip, info in hosts.items() if info["union"]]
-with open(os.path.join(comp_dir, "open-ports.txt"), "w", encoding="utf-8") as f:
-    f.write("\\n".join(open_lines) + ("\\n" if open_lines else ""))
 
-udp_lines = [f"{{ip}}: {{','.join(str(p) for p in sorted(ps))}}" for ip, ps in sorted(nmap_udp.items()) if ps]
-if udp_lines:
-    with open(os.path.join(comp_dir, "open-udp-ports.txt"), "w", encoding="utf-8") as f:
-        f.write("\\n".join(udp_lines) + "\\n")
+prefixes = [f"{{proto}}-"] + ([""] if proto == "tcp" else [])
+for pref in prefixes:
+    with open(os.path.join(comp_dir, f"{{pref}}comparison.json"), "w", encoding="utf-8") as f:
+        json.dump(payload, f, indent=2)
+    with open(os.path.join(comp_dir, f"{{pref}}comparison.txt"), "w", encoding="utf-8") as f:
+        f.write("\\n".join(lines))
+    with open(os.path.join(comp_dir, f"{{pref}}open-ports.txt"), "w", encoding="utf-8") as f:
+        f.write("\\n".join(open_lines) + ("\\n" if open_lines else ""))
 EOF_PY
+}}
 
-# Step 4: Per-IP full nmap scan on open ports only
-: > "$SCAN_DIR/nmap-full-commands.txt"
-if [ -s "$COMP_DIR/open-ports.txt" ]; then
-    while IFS=: read -r ip ports; do
-        ip=$(echo "$ip" | xargs)
-        ports=$(echo "$ports" | xargs)
-        [ -z "$ip" ] || [ -z "$ports" ] && continue
-        safe_ip=$(echo "$ip" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//;s/_*$//')
-        echo "{prefix}nmap {tcp_full_args} -p $ports{excl_arg} -oA '$NMAP_FULL_DIR/$safe_ip.tcp' '$ip'" >> "$SCAN_DIR/nmap-full-commands.txt"
-    done < "$COMP_DIR/open-ports.txt"
-fi
-if [ -s "$COMP_DIR/open-udp-ports.txt" ]; then
-    while IFS=: read -r ip ports; do
-        ip=$(echo "$ip" | xargs)
-        ports=$(echo "$ports" | xargs)
-        [ -z "$ip" ] || [ -z "$ports" ] && continue
-        safe_ip=$(echo "$ip" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//;s/_*$//')
-        echo "{prefix}nmap {udp_full_args} -p $ports{excl_arg} -oA '$NMAP_FULL_DIR/$safe_ip.udp' '$ip'" >> "$SCAN_DIR/nmap-full-commands.txt"
-    done < "$COMP_DIR/open-udp-ports.txt"
-fi
+run_iteration() {{
+    local proto="$1"
+    local naabu_file="$2"
+    local nmap_file="$3"
+    local full_args="$4"
+    local naabu_skipped=0
 
-if [ -s "$SCAN_DIR/nmap-full-commands.txt" ]; then
-    echo "[*] Step 4/4: Running per-IP full nmap scans on open ports..."
-    run_cmd_file "$SCAN_DIR/nmap-full-commands.txt"
-else
-    echo "[*] No open ports discovered across targets; skipping full nmap scan."
-fi
+    if [ ! -s "$naabu_file" ] && [ ! -s "$nmap_file" ]; then
+        return 0
+    fi
+
+    echo "[*] === Starting $proto 4-stage scan iteration ==="
+    if [ -s "$naabu_file" ]; then
+        if command -v naabu >/dev/null 2>&1; then
+            echo "[*] [$proto Step 1/4] Running naabu port-only scan..."
+            run_cmd_file "$naabu_file"
+        else
+            echo "[!] naabu not found — skipping $proto Step 1 (naabu-portsonly)"
+            naabu_skipped=1
+        fi
+    fi
+
+    if [ -s "$nmap_file" ]; then
+        echo "[*] [$proto Step 2/4] Running nmap port-only scan..."
+        run_cmd_file "$nmap_file"
+    fi
+
+    echo "[*] [$proto Step 3/4] Comparing open $proto ports (naabu vs nmap)..."
+    compare_proto "$proto" "$naabu_skipped"
+
+    local full_cmds="$SCAN_DIR/nmap-full-$proto-commands.txt"
+    : > "$full_cmds"
+    if [ -s "$COMP_DIR/$proto-open-ports.txt" ]; then
+        while IFS=: read -r ip ports; do
+            ip=$(echo "$ip" | xargs)
+            ports=$(echo "$ports" | xargs)
+            [ -z "$ip" ] || [ -z "$ports" ] && continue
+            safe_ip=$(echo "$ip" | tr -c 'A-Za-z0-9._-' '_' | sed 's/^_*//;s/_*$//')
+            echo "{prefix}nmap $full_args -p $ports{excl_arg} -oA '$NMAP_FULL_DIR/$safe_ip.$proto' '$ip'" >> "$full_cmds"
+        done < "$COMP_DIR/$proto-open-ports.txt"
+    fi
+
+    if [ -s "$full_cmds" ]; then
+        echo "[*] [$proto Step 4/4] Running per-IP full nmap $proto scans on open ports..."
+        run_cmd_file "$full_cmds"
+    else
+        echo "[*] No open $proto ports discovered; skipping full $proto nmap scan."
+    fi
+}}
+
+cat <<'EOF_NAABU_TCP' > "$SCAN_DIR/.step1-naabu-tcp.cmds"
+{naabu_tcp_block}
+EOF_NAABU_TCP
+cat <<'EOF_NMAP_TCP' > "$SCAN_DIR/.step2-nmap-tcp.cmds"
+{nmap_tcp_block}
+EOF_NMAP_TCP
+cat <<'EOF_NAABU_UDP' > "$SCAN_DIR/.step1-naabu-udp.cmds"
+{naabu_udp_block}
+EOF_NAABU_UDP
+cat <<'EOF_NMAP_UDP' > "$SCAN_DIR/.step2-nmap-udp.cmds"
+{nmap_udp_block}
+EOF_NMAP_UDP
+
+# Run full TCP 4-stage iteration first, then full UDP 4-stage iteration
+run_iteration "tcp" "$SCAN_DIR/.step1-naabu-tcp.cmds" "$SCAN_DIR/.step2-nmap-tcp.cmds" "{tcp_full_args}"
+run_iteration "udp" "$SCAN_DIR/.step1-naabu-udp.cmds" "$SCAN_DIR/.step2-nmap-udp.cmds" "{udp_full_args}"
 """
     os.makedirs(os.path.dirname(os.path.abspath(script_path)), exist_ok=True)
     with open(script_path, "w", encoding="utf-8", newline="\n") as f:
@@ -636,6 +695,77 @@ def _run_in_tmux(session_name, command):
         return False
 
 
+def _run_protocol_iteration(
+    protocol,
+    naabu_cmds,
+    nmap_cmds,
+    paths,
+    hosts_map,
+    parallelism,
+    use_sudo=False,
+    excludes=None,
+):
+    """Run all 4 stages (naabu -> nmap port-only -> compare -> full nmap) for one protocol."""
+    proto = protocol.lower()
+    if not naabu_cmds and not nmap_cmds:
+        return True, None, []
+
+    print(f"\n[*] === Starting {proto.upper()} 4-stage scan iteration ===")
+    naabu_skipped = False
+    if naabu_cmds:
+        if shutil.which("naabu"):
+            print(f"[*] [{proto.upper()} Step 1/4] Running naabu port-only scan ({len(naabu_cmds)} target(s))...")
+            _run_commands_parallel(naabu_cmds, parallelism)
+        else:
+            print(f"[!] naabu not found in PATH — skipping {proto.upper()} Step 1 (naabu-portsonly)")
+            naabu_skipped = True
+
+    if nmap_cmds:
+        if not shutil.which("nmap"):
+            raise RuntimeError("nmap is required but was not found in PATH")
+        print(f"[*] [{proto.upper()} Step 2/4] Running nmap port-only scan ({len(nmap_cmds)} target(s))...")
+        _run_commands_parallel(nmap_cmds, parallelism)
+
+    print(f"[*] [{proto.upper()} Step 3/4] Comparing open {proto.upper()} ports (naabu vs nmap)...")
+    comparison = compare_open_ports(
+        paths["naabu_dir"],
+        paths["nmap_portsonly_dir"],
+        paths["comparison_dir"],
+        hosts_map=hosts_map,
+        naabu_skipped=naabu_skipped,
+        protocol=proto,
+    )
+
+    full_cmds = []
+    for ip, info in comparison["hosts"].items():
+        if not info["union"]:
+            print(f"[*] No open {proto.upper()} ports found on {ip}")
+            continue
+        out_prefix = os.path.join(paths["nmap_full_dir"], f"{sanitize_name(ip)}.{proto}")
+        full_cmds.append(
+            build_nmap_full_cmd(
+                ip,
+                info["union"],
+                out_prefix,
+                use_sudo=use_sudo,
+                excludes=excludes,
+                protocol=proto,
+            )
+        )
+
+    if full_cmds:
+        print(
+            f"[*] [{proto.upper()} Step 4/4] Running per-IP full nmap {proto.upper()} scan "
+            f"on open ports ({len(full_cmds)} host(s))..."
+        )
+        ok = _run_commands_parallel(full_cmds, parallelism)
+    else:
+        print(f"[*] No open {proto.upper()} ports discovered; skipping full {proto.upper()} nmap scan.")
+        ok = True
+
+    return ok, comparison, full_cmds
+
+
 def _run_local_pipeline(
     cmds,
     paths,
@@ -644,79 +774,40 @@ def _run_local_pipeline(
     use_sudo=False,
     excludes=None,
 ):
-    """Execute Steps 1 -> 2 -> 3 -> 4 locally in Python."""
-    naabu_skipped = False
-    if cmds["naabu"]:
-        if shutil.which("naabu"):
-            print(f"[*] Step 1/4: Running naabu port-only scan ({len(cmds['naabu'])} target(s))...")
-            _run_commands_parallel(cmds["naabu"], parallelism)
-        else:
-            print("[!] naabu not found in PATH — skipping Step 1 (naabu-portsonly)")
-            naabu_skipped = True
-
-    nmap_port_cmds = cmds["nmap_tcp"] + cmds["nmap_udp"]
-    if nmap_port_cmds:
-        if not shutil.which("nmap"):
-            raise RuntimeError("nmap is required but was not found in PATH")
-        print(f"[*] Step 2/4: Running nmap port-only scan ({len(nmap_port_cmds)} command(s))...")
-        _run_commands_parallel(nmap_port_cmds, parallelism)
-
-    print("[*] Step 3/4: Comparing open ports (naabu vs nmap)...")
-    comparison = compare_open_ports(
-        paths["naabu_dir"],
-        paths["nmap_portsonly_dir"],
-        paths["comparison_dir"],
-        hosts_map=hosts_map,
-        naabu_skipped=naabu_skipped,
+    """Execute full TCP 4-stage iteration first, then full UDP 4-stage iteration."""
+    tcp_ok, tcp_comp, tcp_full = _run_protocol_iteration(
+        "tcp",
+        cmds["naabu_tcp"],
+        cmds["nmap_tcp"],
+        paths,
+        hosts_map,
+        parallelism=parallelism,
+        use_sudo=use_sudo,
+        excludes=excludes,
+    )
+    udp_ok, udp_comp, udp_full = _run_protocol_iteration(
+        "udp",
+        cmds["naabu_udp"],
+        cmds["nmap_udp"],
+        paths,
+        hosts_map,
+        parallelism=parallelism,
+        use_sudo=use_sudo,
+        excludes=excludes,
     )
 
-    full_cmds = []
-    for ip, info in comparison["hosts"].items():
-        if not info["union"]:
-            print(f"[*] No open TCP ports found on {ip}")
-            continue
-        out_prefix = os.path.join(paths["nmap_full_dir"], f"{sanitize_name(ip)}.tcp")
-        full_cmds.append(
-            build_nmap_full_cmd(
-                ip,
-                info["union"],
-                out_prefix,
-                use_sudo=use_sudo,
-                excludes=excludes,
-                protocol="tcp",
-            )
-        )
-
-    if cmds["nmap_udp"]:
-        udp_map = parse_nmap_portsonly_dir(paths["nmap_portsonly_dir"], protocol="udp")
-        for ip, ports in udp_map.items():
-            if not ports:
-                continue
-            out_prefix = os.path.join(paths["nmap_full_dir"], f"{sanitize_name(ip)}.udp")
-            full_cmds.append(
-                build_nmap_full_cmd(
-                    ip,
-                    ports,
-                    out_prefix,
-                    use_sudo=use_sudo,
-                    excludes=excludes,
-                    protocol="udp",
-                )
-            )
-
+    all_full_cmds = tcp_full + udp_full
     full_cmds_file = os.path.join(paths["scan_dir"], "nmap-full-commands.txt")
     with open(full_cmds_file, "w", encoding="utf-8") as f:
-        for line in full_cmds:
+        for line in all_full_cmds:
             f.write(line + "\n")
 
-    if full_cmds:
-        print(f"[*] Step 4/4: Running per-IP full nmap scan on open ports ({len(full_cmds)} host(s))...")
-        ok = _run_commands_parallel(full_cmds, parallelism)
-    else:
-        print("[*] No open ports discovered across targets; skipping full nmap scan.")
-        ok = True
+    open_hosts = set()
+    for comp in (tcp_comp, udp_comp):
+        if comp:
+            open_hosts.update(comp["hosts"].keys())
 
-    return ok, comparison, len(full_cmds)
+    return (tcp_ok and udp_ok), len(open_hosts), len(all_full_cmds)
 
 
 def run_scan(
@@ -736,7 +827,7 @@ def run_scan(
     transfer_timeout=300,
     resolve_dns=True,
 ):
-    """Run 4-stage scan pipeline locally or on a remote SSH jump host."""
+    """Run sequential TCP -> UDP 4-stage scan pipeline locally or on a remote SSH jump host."""
     targets, excludes = load_targets(targets_file, exclude=exclude, exclude_file=exclude_file)
     paths = ensure_workspace(workspace_dir)
 
@@ -778,21 +869,33 @@ def run_scan(
             excludes=excludes,
         )
 
-    all_planned = cmds["naabu"] + cmds["nmap_tcp"] + cmds["nmap_udp"]
+    all_planned = cmds["naabu_tcp"] + cmds["nmap_tcp"] + cmds["naabu_udp"] + cmds["nmap_udp"]
     with open(paths["commands_file"], "w", encoding="utf-8") as f:
         for line in all_planned:
             f.write(line + "\n")
 
     if dry_run:
         print(f"[*] Dry run — {len(all_planned)} discovery commands written to {paths['commands_file']}")
-        print("  Step 1 (naabu-portsonly):")
-        for line in cmds["naabu"]:
-            print(f"    {line}")
-        print("  Step 2 (nmap-portsonly):")
-        for line in cmds["nmap_tcp"] + cmds["nmap_udp"]:
-            print(f"    {line}")
-        print(f"  Step 3 (openports-comparison): compare naabu vs nmap -> {paths['comparison_dir']}")
-        print(f"  Step 4 (nmap-full-openportsonly): per-IP full nmap on open ports -> {paths['nmap_full_dir']}")
+        if cmds["naabu_tcp"] or cmds["nmap_tcp"]:
+            print("  === TCP 4-Stage Iteration ===")
+            print("  Step 1 (naabu-portsonly):")
+            for line in cmds["naabu_tcp"]:
+                print(f"    {line}")
+            print("  Step 2 (nmap-portsonly):")
+            for line in cmds["nmap_tcp"]:
+                print(f"    {line}")
+            print(f"  Step 3 (openports-comparison): compare TCP naabu vs nmap -> {paths['comparison_dir']}")
+            print(f"  Step 4 (nmap-full-openportsonly): per-IP full TCP nmap -> {paths['nmap_full_dir']}")
+        if cmds["naabu_udp"] or cmds["nmap_udp"]:
+            print("  === UDP 4-Stage Iteration (runs after TCP finishes) ===")
+            print("  Step 1 (naabu-portsonly):")
+            for line in cmds["naabu_udp"]:
+                print(f"    {line}")
+            print("  Step 2 (nmap-portsonly):")
+            for line in cmds["nmap_udp"]:
+                print(f"    {line}")
+            print(f"  Step 3 (openports-comparison): compare UDP naabu vs nmap -> {paths['comparison_dir']}")
+            print(f"  Step 4 (nmap-full-openportsonly): per-IP full UDP nmap -> {paths['nmap_full_dir']}")
         return {
             "run_id": run_id,
             "dry_run": True,
@@ -820,8 +923,9 @@ def run_scan(
 
         write_pipeline_script(
             local_script,
-            cmds["naabu"],
+            cmds["naabu_tcp"],
             cmds["nmap_tcp"],
+            cmds["naabu_udp"],
             cmds["nmap_udp"],
             scan_dir=remote_scan_dir,
             hosts_map_path=remote_hosts_map,
@@ -855,7 +959,7 @@ def run_scan(
             tmux_cmd = f"tmux new-session -d -s {shlex.quote(tmux_session)} {shlex.quote(run_cmd)}"
             _, stderr, launch_rc = ssh_exec(jump_host, tmux_cmd)
             if launch_rc == 0:
-                print(f"[+] Running 4-stage pipeline in tmux session '{tmux_session}' on {jump_host}")
+                print(f"[+] Running TCP->UDP 4-stage pipeline in tmux session '{tmux_session}' on {jump_host}")
             else:
                 print(f"[!] Remote tmux failed ({stderr.strip()}), falling back to nohup")
                 ssh_exec(
@@ -867,7 +971,7 @@ def run_scan(
                 jump_host,
                 f"nohup bash -c {shlex.quote(run_cmd)} > {shlex.quote(remote_path + '/scan.log')} 2>&1 &",
             )
-            print(f"[+] Running 4-stage pipeline in background via nohup on {jump_host}")
+            print(f"[+] Running TCP->UDP 4-stage pipeline in background via nohup on {jump_host}")
 
         manifest = {
             "run_id": run_id,
@@ -895,8 +999,9 @@ def run_scan(
         local_script = os.path.join(paths["scan_dir"], "run-scan-pipeline.sh")
         write_pipeline_script(
             local_script,
-            cmds["naabu"],
+            cmds["naabu_tcp"],
             cmds["nmap_tcp"],
+            cmds["naabu_udp"],
             cmds["nmap_udp"],
             scan_dir=paths["scan_dir"],
             hosts_map_path=paths["hosts_map"],
@@ -905,14 +1010,14 @@ def run_scan(
             excludes=excludes,
         )
         if _run_in_tmux(tmux_session, f"bash {shlex.quote(local_script)}"):
-            print(f"[+] Launched 4-stage pipeline in tmux session '{tmux_session}'")
+            print(f"[+] Launched TCP->UDP 4-stage pipeline in tmux session '{tmux_session}'")
             print(f"[+]   Attach: tmux attach -t {tmux_session}")
             state = load_state(workspace_dir)
             state["scans"].append(scan_record)
             save_state(workspace_dir, state)
             return scan_record
 
-    ok, comparison, full_count = _run_local_pipeline(
+    ok, open_host_count, full_count = _run_local_pipeline(
         cmds,
         paths,
         hosts_map,
@@ -922,7 +1027,7 @@ def run_scan(
     )
     scan_record["status"] = "completed" if ok else "failed"
     scan_record["full_scan_count"] = full_count
-    scan_record["open_hosts"] = comparison["summary"]["total_hosts"]
+    scan_record["open_hosts"] = open_host_count
 
     state = load_state(workspace_dir)
     state["scans"].append(scan_record)

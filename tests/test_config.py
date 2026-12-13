@@ -45,7 +45,8 @@ def test_workspace_and_atomic_state(tmp_path):
     assert (ws / "scan-outputs" / "nmap-portsonly").is_dir()
     assert (ws / "scan-outputs" / "openports-comparison").is_dir()
     assert (ws / "scan-outputs" / "nmap-full-openportsonly").is_dir()
-    assert (ws / "enum-output").is_dir()
+    assert (ws / "parser-output").is_dir()
+    assert (ws / "parse-scans").is_dir()
 
     state = load_state(str(ws))
     assert state["scans"] == []
