@@ -25,3 +25,9 @@ def test_cli_doctor_dispatch(monkeypatch):
     with pytest.raises(SystemExit) as exc:
         lsec.main(["doctor"])
     assert exc.value.code == 0
+
+
+def test_cli_default_profile_is_full():
+    parser = lsec.build_parser()
+    assert parser.parse_args(["scan", "-f", "targets.txt"]).profile == "full"
+    assert parser.parse_args(["auto", "-f", "targets.txt"]).profile == "full"

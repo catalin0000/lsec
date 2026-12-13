@@ -32,7 +32,7 @@ All engagement outputs are isolated inside a workspace directory (`-w <dir>`, de
 ```
 
 ### 2. Scan targets (`scan`)
-Supports IPs, CIDRs, hostnames, and URLs, with scan profiles (`quick`, `standard`, `full`, `stealth`, `udp-top`), exclusions, and remote SSH jump-host execution.
+Supports IPs, CIDRs, hostnames, and URLs, with scan profiles (`quick`, `standard`, `full` [default], `stealth`, `udp-top`), exclusions, and remote SSH jump-host execution.
 
 Every scan runs a 4-stage pipeline for **TCP first**, and once all 4 TCP stages finish, runs the same 4-stage pipeline for **UDP** (unless `--tcp-only` or `--udp-only` is set):
 1. **Naabu port-only scan** (`scan-outputs/naabu-portsonly/`) — fast port discovery only (`*.tcp.txt`, `*.udp.txt`).

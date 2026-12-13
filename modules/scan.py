@@ -54,9 +54,9 @@ SCAN_PROFILES = {
     },
     "full": {
         "naabu_args": "-p -",
-        "nmap_portsonly_args": "-p- --min-rate 1000 -T4 --open",
+        "nmap_portsonly_args": "-p- --min-rate 1000 -T4",
         "naabu_udp_args": f"-p {_naabu_udp_port_arg()}",
-        "udp_portsonly_args": "-sU --top-ports 200 -T4 --open",
+        "udp_portsonly_args": "-sU -p- --min-rate 2000 -T4",
     },
     "stealth": {
         "naabu_args": "-top-ports 1000 -rate 200",
@@ -355,7 +355,7 @@ def generate_discovery_commands(
     targets,
     naabu_dir,
     nmap_portsonly_dir,
-    profile="standard",
+    profile="full",
     tcp_only=False,
     udp_only=False,
     use_sudo=False,
@@ -813,7 +813,7 @@ def _run_local_pipeline(
 def run_scan(
     targets_file,
     workspace_dir="workspace",
-    profile="standard",
+    profile="full",
     tcp_only=False,
     udp_only=False,
     exclude=None,

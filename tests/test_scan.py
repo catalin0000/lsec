@@ -84,6 +84,16 @@ def test_generate_discovery_commands():
     assert len(cmds_both["nmap_udp"]) == 1
     assert "-p u:" in cmds_both["naabu_udp"][0]
 
+    cmds_default = generate_discovery_commands(
+        ["10.0.0.1"],
+        "/tmp/naabu-portsonly",
+        "/tmp/nmap-portsonly",
+    )
+    assert "-p- --min-rate 1000 -T4" in cmds_default["nmap_tcp"][0]
+    assert "--open" not in cmds_default["nmap_tcp"][0]
+    assert "-sU -p- --min-rate 2000 -T4" in cmds_default["nmap_udp"][0]
+    assert "--open" not in cmds_default["nmap_udp"][0]
+
 
 def test_parse_naabu_dir_and_hostname_normalization(tmp_path):
     naabu_dir = tmp_path / "naabu-portsonly"

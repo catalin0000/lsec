@@ -12,7 +12,7 @@ def run_auto(
     targets_file,
     workspace_dir="workspace",
     config=None,
-    profile="standard",
+    profile="full",
     tcp_only=False,
     udp_only=False,
     exclude=None,

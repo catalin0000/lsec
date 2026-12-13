@@ -1,0 +1,11 @@
+# Normalize text files to LF in the repo and use OS-native EOL on checkout
+# (LF on Linux/macOS, CRLF on Windows).
+* text=auto
+
+# Keep shell scripts LF so they run cleanly on Linux/WSL/jump hosts.
+*.sh text eol=lf
+
+# Keep Windows scripts CRLF.
+*.bat text eol=crlf
+*.cmd text eol=crlf
+*.ps1 text eol=crlf
