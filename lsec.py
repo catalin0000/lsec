@@ -30,8 +30,6 @@ def cmd_scan(args, cfg):
         profile=args.profile,
         tcp_only=args.tcp_only,
         udp_only=args.udp_only,
-        two_stage=args.two_stage,
-        discovery_tool=args.discovery_tool,
         exclude=args.exclude,
         exclude_file=args.exclude_file,
         use_sudo=args.sudo,
@@ -95,8 +93,6 @@ def cmd_auto(args, cfg):
         profile=args.profile,
         tcp_only=args.tcp_only,
         udp_only=args.udp_only,
-        two_stage=args.two_stage,
-        discovery_tool=args.discovery_tool,
         exclude=args.exclude,
         exclude_file=args.exclude_file,
         use_sudo=args.sudo,
@@ -133,8 +129,6 @@ def build_parser():
     scan_p.add_argument("--profile", choices=list(SCAN_PROFILES), default="standard", help="Scan profile")
     scan_p.add_argument("--tcp-only", action="store_true", help="Run TCP scans only")
     scan_p.add_argument("--udp-only", action="store_true", help="Run UDP scans only")
-    scan_p.add_argument("--two-stage", action="store_true", help="Fast port discovery then targeted -sV -sC")
-    scan_p.add_argument("--discovery-tool", choices=["auto", "nmap", "masscan", "naabu"], default="auto")
     scan_p.add_argument("--exclude", help="Comma-separated IPs/CIDRs/hosts to exclude")
     scan_p.add_argument("--exclude-file", help="File with targets to exclude")
     scan_p.add_argument("--sudo", action="store_true", help="Prefix scan commands with sudo")
@@ -187,8 +181,6 @@ def build_parser():
     auto_p.add_argument("--profile", choices=list(SCAN_PROFILES), default="standard")
     auto_p.add_argument("--tcp-only", action="store_true")
     auto_p.add_argument("--udp-only", action="store_true")
-    auto_p.add_argument("--two-stage", action="store_true")
-    auto_p.add_argument("--discovery-tool", choices=["auto", "nmap", "masscan", "naabu"], default="auto")
     auto_p.add_argument("--exclude", help="Comma-separated targets to exclude")
     auto_p.add_argument("--exclude-file", help="File with targets to exclude")
     auto_p.add_argument("--sudo", action="store_true")

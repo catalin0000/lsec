@@ -13,7 +13,6 @@ TOOL_CATEGORIES = {
         {"label": "rsync", "binaries": ["rsync"], "required": False},
     ],
     "Discovery": [
-        {"label": "masscan", "binaries": ["masscan"], "required": False},
         {"label": "naabu", "binaries": ["naabu"], "required": False},
     ],
     "Unauth Web": [

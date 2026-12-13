@@ -13,8 +13,11 @@ def test_check_tools_and_doctor_required_present(monkeypatch):
     monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}" if name == "nmap" else None)
     status = check_tools()
     core = {item["label"]: item for item in status["Core"]}
+    discovery = {item["label"]: item for item in status["Discovery"]}
     assert core["nmap"]["installed"] is True
     assert core["tmux"]["installed"] is False
+    assert "masscan" not in discovery
+    assert "naabu" in discovery
     assert run_doctor() is True
 
 

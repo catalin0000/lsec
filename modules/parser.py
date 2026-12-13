@@ -196,9 +196,20 @@ def _find_nmap_dir(workspace_dir, scan_dir=None):
     """Locate directory containing Nmap .xml files."""
     candidates = []
     if scan_dir:
-        candidates.extend([scan_dir, os.path.join(scan_dir, "nmap-output")])
+        candidates.extend([
+            scan_dir,
+            os.path.join(scan_dir, "nmap-full-openportsonly"),
+            os.path.join(scan_dir, "nmap-output"),
+        ])
     paths = get_workspace_paths(workspace_dir)
-    candidates.extend([paths["nmap_dir"], paths["scan_dir"], "scan/nmap-output", "scan"])
+    candidates.extend([
+        paths["nmap_full_dir"],
+        paths["scan_dir"],
+        os.path.join(paths["root"], "scan", "nmap-output"),
+        "scan-outputs/nmap-full-openportsonly",
+        "scan/nmap-output",
+        "scan",
+    ])
 
     for d in candidates:
         if os.path.isdir(d) and any(f.endswith(".xml") for f in os.listdir(d)):

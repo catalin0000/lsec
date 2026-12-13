@@ -1,54 +1,137 @@
-"""Tests for modules.scan."""
+"""Tests for modules.scan (4-stage naabu + nmap port-only -> compare -> full nmap)."""
 
 import json
+import os
 import subprocess
-from unittest.mock import MagicMock
 
 from modules.scan import (
-    build_discovery_cmd,
-    build_targeted_nmap_cmd,
+    build_naabu_cmd,
+    build_nmap_full_cmd,
+    build_nmap_portsonly_cmd,
     check_status,
-    generate_commands,
-    parse_discovery_ports,
+    compare_open_ports,
+    generate_discovery_commands,
+    parse_naabu_dir,
+    parse_nmap_portsonly_dir,
     retrieve_scan,
     run_scan,
 )
 
+SAMPLE_PORTSONLY_XML = """<?xml version="1.0"?>
+<nmaprun>
+  <host>
+    <address addr="10.0.0.1" addrtype="ipv4"/>
+    <ports>
+      <port protocol="tcp" portid="22"><state state="open"/></port>
+      <port protocol="tcp" portid="80"><state state="open"/></port>
+      <port protocol="tcp" portid="443"><state state="closed"/></port>
+    </ports>
+  </host>
+  <host>
+    <address addr="10.0.0.2" addrtype="ipv4"/>
+    <ports>
+      <port protocol="tcp" portid="445"><state state="open"/></port>
+    </ports>
+  </host>
+</nmaprun>
+"""
 
-def test_generate_commands_profiles_and_flags():
-    cmds = generate_commands(
+
+def test_command_builders():
+    naabu_cmd = build_naabu_cmd("10.0.0.1", "/tmp/naabu.txt", use_sudo=True, excludes=["10.0.0.9"])
+    assert naabu_cmd.startswith("sudo naabu -host 10.0.0.1")
+    assert "-exclude-hosts 10.0.0.9" in naabu_cmd
+    assert "-silent" in naabu_cmd
+
+    nmap_po = build_nmap_portsonly_cmd("10.0.0.1", "/tmp/10.0.0.1.tcp", excludes=["10.0.0.9"])
+    assert nmap_po.startswith("nmap ")
+    assert "-sV" not in nmap_po
+    assert "-sC" not in nmap_po
+    assert " -A " not in nmap_po
+    assert "--script" not in nmap_po
+    assert "--exclude 10.0.0.9" in nmap_po
+
+    full_unpriv = build_nmap_full_cmd("10.0.0.1", [80, 22, 80], "/tmp/full")
+    assert "-sV -sC -T4" in full_unpriv
+    assert "-p 22,80" in full_unpriv
+
+    full_sudo = build_nmap_full_cmd("10.0.0.1", [443], "/tmp/full", use_sudo=True)
+    assert full_sudo.startswith("sudo nmap -A -T4 -p 443")
+
+
+def test_generate_discovery_commands():
+    cmds = generate_discovery_commands(
         ["10.0.0.1"],
-        "/tmp/out",
+        "/tmp/naabu-portsonly",
+        "/tmp/nmap-portsonly",
         profile="standard",
         tcp_only=True,
-        use_sudo=True,
-        excludes=["10.0.0.2"],
     )
-    assert len(cmds) == 1
-    assert cmds[0].startswith("sudo nmap ")
-    assert "--exclude 10.0.0.2" in cmds[0]
-    assert ".tcp" in cmds[0]
+    assert len(cmds["naabu"]) == 1
+    assert len(cmds["nmap_tcp"]) == 1
+    assert cmds["nmap_udp"] == []
 
 
-def test_parse_discovery_ports(tmp_path):
-    nmap_gnmap = tmp_path / "nmap.gnmap"
-    nmap_gnmap.write_text("Host: 10.0.0.1 ()\tPorts: 22/open/tcp//ssh///, 443/open/tcp//https///\n")
-    assert parse_discovery_ports(str(nmap_gnmap), tool="nmap") == [22, 443]
+def test_parse_naabu_dir_and_hostname_normalization(tmp_path):
+    naabu_dir = tmp_path / "naabu-portsonly"
+    naabu_dir.mkdir()
+    (naabu_dir / "web.txt").write_text("web.example.local:80\nweb.example.local:8080\n10.0.0.2:445\n", encoding="utf-8")
 
-    naabu_out = tmp_path / "naabu.txt"
-    naabu_out.write_text("10.0.0.1:80\n10.0.0.1:8080\n")
-    assert parse_discovery_ports(str(naabu_out), tool="naabu") == [80, 8080]
-
-    masscan_out = tmp_path / "masscan.txt"
-    masscan_out.write_text("open tcp 445 10.0.0.1 1700000000\n")
-    assert parse_discovery_ports(str(masscan_out), tool="masscan") == [445]
+    parsed = parse_naabu_dir(str(naabu_dir), hosts_map={"10.0.0.1": ["web.example.local"]})
+    assert parsed == {
+        "10.0.0.1": [80, 8080],
+        "10.0.0.2": [445],
+    }
 
 
-def test_discovery_and_targeted_cmd():
-    dcmd = build_discovery_cmd("10.0.0.1", "/tmp/d.gnmap", tool="nmap", use_sudo=True)
-    assert "sudo nmap -p-" in dcmd
-    tcmd = build_targeted_nmap_cmd("10.0.0.1", [80, 22, 80], "/tmp/out")
-    assert "-p 22,80" in tcmd
+def test_parse_nmap_portsonly_dir_xml_and_gnmap_fallback(tmp_path):
+    nmap_dir = tmp_path / "nmap-portsonly"
+    nmap_dir.mkdir()
+    (nmap_dir / "scan1.xml").write_text(SAMPLE_PORTSONLY_XML, encoding="utf-8")
+    (nmap_dir / "broken.xml").write_text("<nmaprun><unclosed>", encoding="utf-8")
+    (nmap_dir / "scan2.gnmap").write_text(
+        "Host: 10.0.0.3 ()\tPorts: 3389/open/tcp//ms-wbt-server///, 53/open/udp//domain///\n",
+        encoding="utf-8",
+    )
+
+    tcp_ports = parse_nmap_portsonly_dir(str(nmap_dir), protocol="tcp")
+    assert tcp_ports == {
+        "10.0.0.1": [22, 80],
+        "10.0.0.2": [445],
+        "10.0.0.3": [3389],
+    }
+    udp_ports = parse_nmap_portsonly_dir(str(nmap_dir), protocol="udp")
+    assert udp_ports == {"10.0.0.3": [53]}
+
+
+def test_compare_open_ports(tmp_path):
+    naabu_dir = tmp_path / "naabu-portsonly"
+    nmap_dir = tmp_path / "nmap-portsonly"
+    comp_dir = tmp_path / "openports-comparison"
+    naabu_dir.mkdir()
+    nmap_dir.mkdir()
+
+    (naabu_dir / "t1.txt").write_text("10.0.0.1:80\n10.0.0.1:8080\n", encoding="utf-8")
+    (nmap_dir / "t1.xml").write_text(SAMPLE_PORTSONLY_XML, encoding="utf-8")
+
+    result = compare_open_ports(str(naabu_dir), str(nmap_dir), str(comp_dir))
+    assert result["hosts"]["10.0.0.1"] == {
+        "naabu": [80, 8080],
+        "nmap": [22, 80],
+        "both": [80],
+        "naabu_only": [8080],
+        "nmap_only": [22],
+        "union": [22, 80, 8080],
+    }
+    assert result["hosts"]["10.0.0.2"]["nmap_only"] == [445]
+    assert result["summary"]["total_hosts"] == 2
+    assert result["summary"]["hosts_with_differences"] == 2
+
+    assert (comp_dir / "comparison.json").is_file()
+    assert (comp_dir / "comparison.txt").is_file()
+    open_ports_txt = (comp_dir / "open-ports.txt").read_text(encoding="utf-8")
+    assert "10.0.0.1: 22,80,8080" in open_ports_txt
+    assert "10.0.0.2: 445" in open_ports_txt
 
 
 def test_run_scan_local_dry_run(tmp_path):
@@ -57,12 +140,81 @@ def test_run_scan_local_dry_run(tmp_path):
     ws = tmp_path / "ws"
     res = run_scan(str(tfile), workspace_dir=str(ws), profile="quick", dry_run=True, resolve_dns=False)
     assert res["dry_run"] is True
-    assert res["command_count"] == 1
-    assert (ws / "scan" / "nmap-commands.txt").is_file()
+    assert res["command_count"] == 2  # 1 naabu + 1 nmap port-only
+    assert (ws / "scan-outputs" / "scan-commands.txt").is_file()
+    assert (ws / "scan-outputs" / "naabu-portsonly").is_dir()
+    assert (ws / "scan-outputs" / "nmap-portsonly").is_dir()
+    assert (ws / "scan-outputs" / "openports-comparison").is_dir()
+    assert (ws / "scan-outputs" / "nmap-full-openportsonly").is_dir()
+
+
+def test_run_scan_local_full_4_stage_pipeline(tmp_path, monkeypatch):
+    tfile = tmp_path / "targets.txt"
+    tfile.write_text("10.0.0.1\n", encoding="utf-8")
+    ws = tmp_path / "ws"
+    executed = []
+
+    monkeypatch.setattr("shutil.which", lambda name: f"/usr/bin/{name}" if name in ("naabu", "nmap") else None)
+
+    def fake_run(args, check=False):
+        executed.append(args)
+        if args[0] == "naabu":
+            out_idx = args.index("-o") + 1
+            with open(args[out_idx], "w", encoding="utf-8") as f:
+                f.write("10.0.0.1:80\n10.0.0.1:8443\n")
+        elif args[0] == "nmap" and "-sV" not in args:
+            oa_idx = args.index("-oA") + 1
+            with open(args[oa_idx] + ".xml", "w", encoding="utf-8") as f:
+                f.write(SAMPLE_PORTSONLY_XML)
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr("subprocess.run", fake_run)
+
+    rec = run_scan(
+        str(tfile),
+        workspace_dir=str(ws),
+        profile="quick",
+        wait=True,
+        resolve_dns=False,
+    )
+    assert rec["status"] == "completed"
+    assert rec["open_hosts"] == 2
+    assert rec["full_scan_count"] == 2
+
+    # Step 4 should run per-IP full nmap on union open ports only
+    full_cmds = [a for a in executed if a[0] == "nmap" and "-sV" in a]
+    assert len(full_cmds) == 2
+    joined = [" ".join(c) for c in full_cmds]
+    assert any("-p 22,80,8443" in c and "10.0.0.1" in c for c in joined)
+    assert any("-p 445" in c and "10.0.0.2" in c for c in joined)
+    assert (ws / "scan-outputs" / "openports-comparison" / "comparison.json").is_file()
+
+
+def test_run_scan_local_missing_naabu_graceful(tmp_path, monkeypatch):
+    tfile = tmp_path / "targets.txt"
+    tfile.write_text("10.0.0.1\n", encoding="utf-8")
+    ws = tmp_path / "ws"
+
+    monkeypatch.setattr("shutil.which", lambda name: "/usr/bin/nmap" if name == "nmap" else None)
+
+    def fake_run(args, check=False):
+        if args[0] == "nmap" and "-sV" not in args:
+            oa_idx = args.index("-oA") + 1
+            with open(args[oa_idx] + ".xml", "w", encoding="utf-8") as f:
+                f.write(SAMPLE_PORTSONLY_XML)
+        return subprocess.CompletedProcess(args, 0)
+
+    monkeypatch.setattr("subprocess.run", fake_run)
+
+    rec = run_scan(str(tfile), workspace_dir=str(ws), profile="quick", wait=True, resolve_dns=False)
+    assert rec["status"] == "completed"
+    comp = json.loads((ws / "scan-outputs" / "openports-comparison" / "comparison.json").read_text(encoding="utf-8"))
+    assert comp["naabu_skipped"] is True
+    assert comp["hosts"]["10.0.0.1"]["union"] == [22, 80]
 
 
 def test_run_scan_remote_empty_stdout_rc_zero_succeeds(tmp_path, monkeypatch):
-    """Verify ssh_exec rc == 0 succeeds even when stdout is empty (regression test)."""
+    """Verify ssh_exec rc == 0 succeeds even when stdout is empty."""
     tfile = tmp_path / "targets.txt"
     tfile.write_text("10.0.0.1\n", encoding="utf-8")
     ws = tmp_path / "ws"
@@ -80,12 +232,13 @@ def test_run_scan_remote_empty_stdout_rc_zero_succeeds(tmp_path, monkeypatch):
     assert rec["jump_host"] == "jumpbox"
     assert rec["remote_path"].startswith("/tmp/lsec/ws-")
     assert rec["tmux_session"].startswith("lsec-ws-")
-    assert (ws / "scan" / ".remote-manifest.json").is_file()
+    assert (ws / "scan-outputs" / ".remote-manifest.json").is_file()
+    assert (ws / "scan-outputs" / "run-scan-pipeline.sh").is_file()
 
 
 def test_check_status_and_retrieve(tmp_path, monkeypatch):
     ws = tmp_path / "ws"
-    scan_dir = ws / "scan"
+    scan_dir = ws / "scan-outputs"
     scan_dir.mkdir(parents=True)
     manifest = {
         "jump_host": "jumpbox",
@@ -97,7 +250,7 @@ def test_check_status_and_retrieve(tmp_path, monkeypatch):
 
     def fake_ssh(host, cmd, timeout=60):
         if "has-session" in cmd:
-            return ("", "", 1)  # not running
+            return ("", "", 1)
         if "wc -l" in cmd:
             return ("2\n", "", 0)
         return ("", "", 0)
@@ -107,5 +260,11 @@ def test_check_status_and_retrieve(tmp_path, monkeypatch):
     assert st["running"] is False
     assert st["completed_xml"] == 2
 
-    monkeypatch.setattr("modules.scan.sync_from_remote", lambda host, r, l, timeout=300: True)
+    synced = []
+    def fake_sync(host, r, l, timeout=300):
+        synced.append((r, l))
+        return True
+
+    monkeypatch.setattr("modules.scan.sync_from_remote", fake_sync)
     assert retrieve_scan(str(ws)) is True
+    assert synced[0][0].endswith("/scan-outputs/")

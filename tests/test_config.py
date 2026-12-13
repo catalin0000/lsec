@@ -41,7 +41,10 @@ def test_sanitize_name():
 def test_workspace_and_atomic_state(tmp_path):
     ws = tmp_path / "eng1"
     paths = ensure_workspace(str(ws))
-    assert (ws / "scan" / "nmap-output").is_dir()
+    assert (ws / "scan-outputs" / "naabu-portsonly").is_dir()
+    assert (ws / "scan-outputs" / "nmap-portsonly").is_dir()
+    assert (ws / "scan-outputs" / "openports-comparison").is_dir()
+    assert (ws / "scan-outputs" / "nmap-full-openportsonly").is_dir()
     assert (ws / "enum-output").is_dir()
 
     state = load_state(str(ws))

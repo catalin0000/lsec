@@ -9,7 +9,7 @@ def test_cli_builds_all_subcommands():
     parser = lsec.build_parser()
     for argv in [
         ["doctor"],
-        ["scan", "-f", "targets.txt", "--profile", "quick", "--two-stage", "--tcp-only"],
+        ["scan", "-f", "targets.txt", "--profile", "quick", "--tcp-only"],
         ["status", "-w", "ws1"],
         ["retrieve", "-w", "ws1", "--jump-host", "jump"],
         ["parse", "-w", "ws1", "--no-probe"],

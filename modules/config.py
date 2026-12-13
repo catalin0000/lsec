@@ -83,16 +83,23 @@ def sanitize_name(value):
 def get_workspace_paths(workspace_dir):
     """Return standard paths inside an engagement workspace."""
     root = os.path.abspath(workspace_dir)
-    scan_dir = os.path.join(root, "scan")
+    scan_dir = os.path.join(root, "scan-outputs")
+    naabu_dir = os.path.join(scan_dir, "naabu-portsonly")
+    nmap_portsonly_dir = os.path.join(scan_dir, "nmap-portsonly")
+    comparison_dir = os.path.join(scan_dir, "openports-comparison")
+    nmap_full_dir = os.path.join(scan_dir, "nmap-full-openportsonly")
     return {
         "root": root,
         "state": os.path.join(root, "state.json"),
         "targets": os.path.join(root, "targets.txt"),
         "hosts_map": os.path.join(root, "hosts-map.json"),
         "scan_dir": scan_dir,
-        "nmap_dir": os.path.join(scan_dir, "nmap-output"),
-        "discovery_dir": os.path.join(scan_dir, "discovery"),
-        "commands_file": os.path.join(scan_dir, "nmap-commands.txt"),
+        "naabu_dir": naabu_dir,
+        "nmap_portsonly_dir": nmap_portsonly_dir,
+        "comparison_dir": comparison_dir,
+        "nmap_full_dir": nmap_full_dir,
+        "nmap_dir": nmap_full_dir,
+        "commands_file": os.path.join(scan_dir, "scan-commands.txt"),
         "remote_manifest": os.path.join(scan_dir, ".remote-manifest.json"),
         "parsed_json": os.path.join(root, "parsed.json"),
         "enum_dir": os.path.join(root, "enum-output"),
@@ -103,7 +110,15 @@ def get_workspace_paths(workspace_dir):
 def ensure_workspace(workspace_dir):
     """Create workspace directory structure and return its paths."""
     paths = get_workspace_paths(workspace_dir)
-    for key in ("root", "scan_dir", "nmap_dir", "discovery_dir", "enum_dir"):
+    for key in (
+        "root",
+        "scan_dir",
+        "naabu_dir",
+        "nmap_portsonly_dir",
+        "comparison_dir",
+        "nmap_full_dir",
+        "enum_dir",
+    ):
         os.makedirs(paths[key], exist_ok=True)
     return paths
 

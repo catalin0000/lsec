@@ -6,7 +6,7 @@ from modules.parser import deduplicate_services, parse_nmap, parse_nmap_xml
 
 
 def test_parse_nmap_xml_extracts_scripts_cpes_method_and_mac(sample_workspace):
-    xml1 = sample_workspace / "scan" / "nmap-output" / "scan1.xml"
+    xml1 = sample_workspace / "scan-outputs" / "nmap-full-openportsonly" / "scan1.xml"
     hosts_meta, services = parse_nmap_xml(str(xml1))
 
     assert "10.0.0.10" in hosts_meta

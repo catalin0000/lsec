@@ -32,14 +32,20 @@ All engagement outputs are isolated inside a workspace directory (`-w <dir>`, de
 ```
 
 ### 2. Scan targets (`scan`)
-Supports IPs, CIDRs, hostnames, and URLs, with scan profiles (`quick`, `standard`, `full`, `stealth`, `udp-top`), exclusions, two-stage fast port discovery (`naabu`/`masscan`/`nmap` -> targeted `-sV -sC`), and remote SSH jump-host execution:
+Supports IPs, CIDRs, hostnames, and URLs, with scan profiles (`quick`, `standard`, `full`, `stealth`, `udp-top`), exclusions, and remote SSH jump-host execution.
+
+Every scan runs a 4-stage pipeline:
+1. **Naabu port-only scan** (`scan-outputs/naabu-portsonly/`) — fast TCP port discovery only.
+2. **Nmap port-only scan** (`scan-outputs/nmap-portsonly/`) — simple TCP (and optional UDP) port identification with no scripts or version detection.
+3. **Open ports comparison** (`scan-outputs/openports-comparison/`) — compares open TCP ports between `naabu` and `nmap` (`comparison.json`, `comparison.txt`, `open-ports.txt`).
+4. **Per-IP full Nmap scan** (`scan-outputs/nmap-full-openportsonly/`) — runs full Nmap scripts/version detection (`-sV -sC`, or `-A` with `--sudo`) per IP on discovered open ports only.
 
 ```bash
-# Standard local scan
+# Standard local 4-stage scan
 ./lsec.py scan -f targets.txt -w eng1 --profile standard --parallel 4
 
-# Fast two-stage TCP scan with exclusions
-./lsec.py scan -f targets.txt -w eng1 --two-stage --tcp-only --exclude 10.0.0.1
+# TCP-only full port scan with exclusions
+./lsec.py scan -f targets.txt -w eng1 --profile full --tcp-only --exclude 10.0.0.1
 
 # Remote scan via SSH jump host
 ./lsec.py scan -f targets.txt -w eng1 --jump-host jumpbox --profile full
@@ -84,7 +90,7 @@ Runs matching enumeration plugins (unauth web checks, TLS/SSH, Windows/AD/SMB, i
 Chains `scan` -> (`retrieve` if remote) -> `parse` -> `enum` end-to-end with safe Ctrl+C resume:
 
 ```bash
-./lsec.py auto -f targets.txt -w eng1 --profile standard --two-stage
+./lsec.py auto -f targets.txt -w eng1 --profile standard
 ```
 
 ## Testing

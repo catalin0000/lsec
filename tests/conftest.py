@@ -87,7 +87,7 @@ MALFORMED_XML = "<nmaprun><host><broken>"
 def sample_workspace(tmp_path):
     """Create a temporary workspace with two valid Nmap XMLs and one malformed XML."""
     ws = tmp_path / "ws"
-    nmap_dir = ws / "scan" / "nmap-output"
+    nmap_dir = ws / "scan-outputs" / "nmap-full-openportsonly"
     nmap_dir.mkdir(parents=True)
     (nmap_dir / "scan1.xml").write_text(SAMPLE_NMAP_XML_1, encoding="utf-8")
     (nmap_dir / "scan2.xml").write_text(SAMPLE_NMAP_XML_2, encoding="utf-8")
